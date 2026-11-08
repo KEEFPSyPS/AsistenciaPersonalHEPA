@@ -1,10 +1,11 @@
 {
   "name": "Refaccionarias HEPA - Control de Asistencia",
   "short_name": "HEPA Asistencia",
-  "description": "Plataforma corporativa para la gestión de asistencia y control de personal de Refaccionarias HEPA.",
+  "description": "Registro de asistencia del personal de Refaccionarias HEPA: entrada, comida, regreso y salida con código QR o captura manual.",
   "lang": "es-MX",
+  "dir": "ltr",
   "id": "/",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
@@ -46,10 +47,22 @@
       "description": "Abre el kiosco con el check de entrada seleccionado"
     },
     {
+      "name": "Registrar salida a comer",
+      "short_name": "A comer",
+      "url": "/?check=COMIDA_SALIDA",
+      "description": "Abre el kiosco con el check de salida a comer"
+    },
+    {
+      "name": "Registrar regreso de comida",
+      "short_name": "Regreso",
+      "url": "/?check=COMIDA_REGRESO",
+      "description": "Abre el kiosco con el check de regreso de comida"
+    },
+    {
       "name": "Registrar salida",
       "short_name": "Salida",
       "url": "/?check=SALIDA",
-      "description": "Abre el kiosco con el check de salida seleccionado"
+      "description": "Abre el kiosco con el check de salida"
     },
     {
       "name": "Administración",

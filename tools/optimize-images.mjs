@@ -60,6 +60,8 @@ async function main() {
   await toIcon(logo, path.join(ICONS, 'icon-512.png'), 512, 0.9);
   await toIcon(logo, path.join(ICONS, 'icon-maskable-192.png'), 192, 0.7);
   await toIcon(logo, path.join(ICONS, 'icon-maskable-512.png'), 512, 0.7);
+  // Ícono para iOS/iPadOS (apple-touch-icon).
+  await toIcon(logo, path.join(ICONS, 'apple-touch-icon-180.png'), 180, 0.92);
 
   console.log(report.join('\n'));
 }

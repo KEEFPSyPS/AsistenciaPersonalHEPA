@@ -199,13 +199,108 @@ guarda `origin: 'qr' | 'manual'`, `clientTs`, `dayKey`, `deviceId` y
 
 ---
 
+## Fase 3 — PWA y offline (completada)
+
+### Arquitectura offline
+
+- **Una sola cola de envío: Firestore.** `persistentLocalCache` con
+  `persistentMultipleTabManager()` en IndexedDB.
+- **`localStorage` solo guarda ESTADO** (`hepa.pendingLogs`): `pending`,
+  `synced` o `rejected`. Nunca reenvía ni reescribe documentos, para no
+  producir duplicados ni falsos rechazos cuando las reglas solo permitan
+  `create`.
+- **Id del documento = UUID del cliente** (`setDoc`): la escritura es
+  idempotente; un reintento con el mismo id no duplica.
+- **`registrarAsistencia()` no espera al servidor**: confirma al usuario y
+  adjunta `.then` (marca `synced`) y `.catch` (marca `rejected` con el código
+  del error). El timeout de 90 s es solo respaldo; al reabrir se reconcilia
+  con `getDocFromServer`.
+- **Reintento manual**: mismo id, únicamente después de comprobar con
+  `getDocFromServer` que el documento no existe.
+
+### Índice local del kiosco (Opción 1)
+
+- `settings/kiosk_index = { updatedAt, people: [{ code, name, active }] }`.
+- El panel lo actualiza **en la misma `writeBatch`** que el alta, edición,
+  activación o baja de una persona.
+- El kiosco hace `get` al arrancar y al recuperar la red, y lo guarda en
+  `localStorage` con su `updatedAt`.
+- Sin red: valida con el índice. Si el código no está → "Sin conexión: no
+  puedo verificar este código" y **no registra nada inventado**.
+- Sin red, sin índice y sin sesión previa → "Abre la app con internet al
+  menos una vez para configurarla".
+- Se borra al cerrar sesión de administrador en el dispositivo.
+
+### Contadores de seguridad persistentes
+
+`hepa.counters` guarda intentos fallidos, la hora de fin del bloqueo y las
+marcas del anti-duplicado (`personId|action`). **Un F5 ya no los reinicia** y
+el anti-duplicado funciona igual sin red.
+
+### Service Worker
+
+- `vite-plugin-pwa` con Workbox, `registerType: 'prompt'`.
+- Precache de las 27 entradas del build (incluye xlsx, jspdf, html5-qrcode).
+- `skipWaiting: false` y `clientsClaim: false`: la versión nueva espera.
+- El aviso "Hay una nueva versión" solo aplica la actualización si no hay un
+  registro en curso (`canApplyUpdate`).
+- `cleanupOutdatedCaches: true`: se eliminan las cachés antiguas.
+- **No se cachea ni intercepta** `firestore.googleapis.com`,
+  `identitytoolkit.googleapis.com` ni `securetoken.googleapis.com`.
+
+### Chrome y tablet kiosco
+
+| Función | Implementación |
+|---|---|
+| Instalar app | `beforeinstallprompt` + botón visible; desaparece al instalar |
+| Pantalla encendida | Screen Wake Lock + re-solicitud en `visibilitychange` |
+| Pantalla completa | Botón discreto con Fullscreen API (nunca automático) |
+| Cámara | Selector trasera/frontal, preferencia en `localStorage`, mensajes en español por tipo de error; el teclado manual nunca se bloquea |
+| Almacenamiento | `navigator.storage.persist()` con resultado en consola |
+
+### Manifest e íconos
+
+`name`, `short_name`, `id`, `start_url`, `scope`, `display: standalone`,
+`orientation: any`, `theme_color`, `background_color`, `lang: es-MX`,
+íconos 192/512 `any` y 192/512 `maskable` en archivos separados, **5
+shortcuts** (los 4 checks + administración) y `apple-touch-icon-180.png`.
+Se verificó que `logoAppHepa.png` (3 MB) **no existe ni en `public/` ni en
+`dist/`**.
+
+### Verificación
+
+- **Vitest: 75 pruebas en verde** (cola, índice local, contadores
+  persistentes, anti-duplicado offline, confirmación y rechazo).
+- **20 checks sin red → 20 documentos exactos** en el emulador, **sin
+  duplicados**; estado final 20 sincronizados, 0 pendientes, 0 rechazados.
+- **Registrar offline → cerrar la pestaña → reabrir con red** → los registros
+  llegan al servidor.
+- **Dos pestañas abiertas** sin duplicar registros.
+- **App abre sin red** con los 4 checks y el aviso correspondiente.
+- Sin desbordamiento en 320–1920 px.
+- **Lighthouse móvil: Rendimiento 93 · Accesibilidad 100 · Buenas prácticas
+  100 · SEO 100** (LCP 1.89 s).
+- Manifest sin errores, service worker activo, precache de 27 entradas.
+
+### Limitaciones conocidas
+
+- **Visibilidad entre dispositivos**: el panel de pendientes y rechazados
+  solo muestra lo registrado **en ese dispositivo**. La vista consolidada
+  para administradores llegará en la **Fase 5**, cuando las reglas permitan
+  consultar `attendance_logs` con rol admin.
+- El emulador de Firestore (vía REST) no aplica las reglas del archivo, así
+  que la prueba de rechazo se cubre con **Vitest** (promesa rechazada con
+  `permission-denied`) y con el escenario real de servidor inalcanzable.
+
+---
+
 ## Fases siguientes
 
 - [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva
       pantalla de registro manual por código con teclado táctil. **Completada.**
-- [ ] **Fase 3** — Service worker, caché offline de Firestore, cola de
+- [x] **Fase 3** — Service worker, caché offline de Firestore, cola de
       pendientes, índice local del kiosco (`settings/kiosk_index`), manifest e
-      imágenes optimizadas.
+      imágenes optimizadas. **Completada.**
 - [ ] **Fase 4** — Diseño responsivo completo y accesibilidad AA.
 - [ ] **Fase 5** — Auth con roles (incluida una **cuenta dedicada de kiosco**
       con custom claim `kiosco`, en lugar de sesión anónima), reglas de

@@ -15,7 +15,7 @@ let resolver = null;
 export function confirmAction({ title = 'Confirmar acción', message, acceptLabel = 'Eliminar' }) {
   setText('confirm-title', title);
   setText('confirm-message', message);
-  setText('confirm-accept', acceptLabel);
+  setText('dialog-accept', acceptLabel);
   openModal('modal-confirm');
   return new Promise((resolve) => {
     resolver = resolve;

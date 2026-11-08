@@ -72,7 +72,15 @@ export function getFirebase() {
       const existing = appModule.getApps();
       const app = existing.length > 0 ? existing[0] : appModule.initializeApp(firebaseConfig);
       const auth = authModule.getAuth(app);
-      const db = firestoreModule.getFirestore(app);
+
+      // Caché persistente en IndexedDB con soporte multi-pestaña: permite
+      // registrar sin conexión y sincronizar solo al volver la red. La única
+      // cola de envío es esta; la app no reenvía documentos por su cuenta.
+      const db = firestoreModule.initializeFirestore(app, {
+        localCache: firestoreModule.persistentLocalCache({
+          tabManager: firestoreModule.persistentMultipleTabManager(),
+        }),
+      });
 
       if (USE_EMULATORS) {
         authModule.connectAuthEmulator(auth, `http://${EMULATOR_HOST}:9099`, { disableWarnings: true });

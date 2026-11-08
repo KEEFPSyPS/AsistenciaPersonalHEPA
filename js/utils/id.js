@@ -35,6 +35,17 @@ export function initialsOf(name) {
 }
 
 /**
+ * Nombre corto para pantallas públicas y para el índice del kiosco.
+ * Ej.: "Ana Lucía Ramírez" → "Ana R.".
+ */
+export function getPersonShortName(fullName) {
+  const parts = String(fullName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1][0]}.`;
+}
+
+/**
  * Color determinístico a partir de un texto, para el avatar de iniciales.
  * Devuelve un tono HSL estable (mismo código → mismo color).
  */
@@ -70,4 +81,24 @@ export function getDeviceId() {
 export function createId(prefix = 'id') {
   const random = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now().toString(36)}_${random}`;
+}
+
+/**
+ * Genera un UUID v4 para el id de documento de cada registro de asistencia.
+ * Usar el mismo id en un reintento evita crear documentos duplicados.
+ */
+export function createUuid() {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj?.randomUUID) return cryptoObj.randomUUID();
+  // Respaldo para navegadores antiguos sin randomUUID.
+  const bytes = new Uint8Array(16);
+  if (cryptoObj?.getRandomValues) {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < 16; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

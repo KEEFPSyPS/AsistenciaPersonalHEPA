@@ -21,5 +21,6 @@ ui-debug.log
 Thumbs.db
 *.tmp
 *.log
+*.err
 .vscode/*
 !.vscode/extensions.json

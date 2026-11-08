@@ -28,7 +28,7 @@ import {
 } from './paths.js';
 import { SYNC_STATUS } from './config.js';
 import { dayKeyOf } from './utils/format.js';
-import { normalizeCode } from './utils/id.js';
+import { getPersonShortName, normalizeCode } from './utils/id.js';
 
 /**
  * Obtiene Firestore y sus helpers en un solo lugar.
@@ -100,14 +100,44 @@ export async function getPersonByCode(code) {
 }
 
 /**
+ * Escribe el índice mínimo del kiosco dentro de un lote existente.
+ * Se llama en la MISMA operación que el cambio de persona para que el
+ * kiosco pueda validar códigos sin conexión.
+ * @param {object} batch lote de Firestore ya abierto
+ * @param {Array<{code:string,name:string,active:boolean}>} people personas ya actualizadas
+ */
+function queueKioskIndex(batch, helpers, people) {
+  const { db, doc, serverTimestamp } = helpers;
+  batch.set(doc(db, ...kioskIndexPath()), {
+    updatedAt: serverTimestamp(),
+    people,
+  });
+}
+
+/** Convierte una persona al formato mínimo del índice. */
+function toIndexEntry(person) {
+  return {
+    code: normalizeCode(person.code ?? person.id ?? ''),
+    name: getPersonShortName(person.name ?? ''),
+    active: person.active !== false,
+  };
+}
+
+/**
  * Crea una persona. El id del documento es el código normalizado, por lo
  * que un código repetido actualiza el documento existente en lugar de
  * duplicarlo (la validación de duplicados se hace antes en la interfaz).
+ *
+ * En la misma operación se actualiza `settings/kiosk_index` con la persona
+ * añadida, para que el kiosco pueda validarla sin conexión.
  */
 export async function createPerson(data) {
   const code = normalizeCode(data.code);
-  const { db, doc, serverTimestamp, setDoc } = await fs();
-  await setDoc(doc(db, ...personPath(code)), {
+  const helpers = await fs();
+  const { db, doc, serverTimestamp, writeBatch } = helpers;
+  const personRef = doc(db, ...personPath(code));
+  const batch = writeBatch(db);
+  batch.set(personRef, {
     code,
     name: data.name,
     role: data.role,
@@ -115,26 +145,48 @@ export async function createPerson(data) {
     photoUrl: data.photoUrl ?? '',
     createdAt: serverTimestamp(),
   });
+  const index = (await readKioskIndex())?.people ?? [];
+  const nextIndex = [...index.filter((entry) => entry.code !== code), toIndexEntry({
+    code,
+    name: data.name,
+    active: data.active !== false,
+  })];
+  queueKioskIndex(batch, helpers, nextIndex);
+  await batch.commit();
   return code;
 }
 
-/** Actualiza los datos básicos de una persona. */
+/** Actualiza los datos básicos de una persona y el índice del kiosco. */
 export async function updatePerson(code, data) {
   const normalized = normalizeCode(code);
-  const { db, doc, updateDoc } = await fs();
-  await updateDoc(doc(db, ...personPath(normalized)), {
+  const helpers = await fs();
+  const { db, doc, writeBatch } = helpers;
+  const batch = writeBatch(db);
+  batch.update(doc(db, ...personPath(normalized)), {
     code: normalized,
     name: data.name,
     role: data.role,
     active: data.active !== false,
     photoUrl: data.photoUrl ?? '',
   });
+  const index = (await readKioskIndex())?.people ?? [];
+  const nextIndex = [...index.filter((entry) => entry.code !== normalized), toIndexEntry({
+    code: normalized,
+    name: data.name,
+    active: data.active !== false,
+  })];
+  queueKioskIndex(batch, helpers, nextIndex);
+  await batch.commit();
 }
 
-/** Elimina una persona junto con sus permisos e incapacidades (en un lote). */
+/**
+ * Elimina una persona junto con sus permisos e incapacidades, y la quita
+ * del índice del kiosco en la misma operación.
+ */
 export async function deletePerson(code) {
   const normalized = normalizeCode(code);
-  const { db, collection, doc, getDocs, writeBatch } = await fs();
+  const helpers = await fs();
+  const { db, collection, doc, getDocs, writeBatch } = helpers;
   const [permits, leaves] = await Promise.all([
     getDocs(collection(db, ...permitsPath(normalized))),
     getDocs(collection(db, ...leavesPath(normalized))),
@@ -143,6 +195,8 @@ export async function deletePerson(code) {
   permits.docs.forEach((item) => batch.delete(item.ref));
   leaves.docs.forEach((item) => batch.delete(item.ref));
   batch.delete(doc(db, ...personPath(normalized)));
+  const index = (await readKioskIndex())?.people ?? [];
+  queueKioskIndex(batch, helpers, index.filter((entry) => entry.code !== normalized));
   await batch.commit();
 }
 
@@ -219,12 +273,24 @@ export async function subscribeLogs(onData, onError, maxRows = 1000) {
 
 /**
  * Crea un registro de asistencia con el modelo aprobado.
- * `clientTs` conserva la hora real del evento (clave para el modo offline),
- * `ts` es la marca del servidor y `syncStatus` indica si quedó pendiente.
+ *
+ * El id del documento es un UUID generado en el cliente, por lo que la
+ * escritura es IDEMPOTENTE: si un reintento usa el mismo id, sobrescribe el
+ * mismo documento y nunca crea un duplicado.
+ *
+ * Devuelve la promesa de `setDoc`: se resuelve cuando el SERVIDOR confirma
+ * la escritura y se rechaza con el código del error (por ejemplo
+ * `permission-denied`) si la rechaza. La interfaz NO espera esta promesa
+ * para confirmar al usuario, pero la usa para marcar el envío como
+ * sincronizado o rechazado.
+ *
+ * @returns {Promise<{id: string, promise: Promise<void>}>}
  */
 export async function createLog(log) {
-  const { db, addDoc, collection, serverTimestamp } = await fs();
-  const created = await addDoc(collection(db, ...logsPath()), {
+  const { db, doc, serverTimestamp, setDoc } = await fs();
+  const id = log.id;
+  const reference = doc(db, ...logPath(id));
+  const promise = setDoc(reference, {
     personId: log.personId,
     personName: log.personName,
     personRole: log.personRole,
@@ -234,10 +300,47 @@ export async function createLog(log) {
     dayKey: log.dayKey,
     deviceId: log.deviceId,
     ts: serverTimestamp(),
-    syncStatus: isOnline() ? SYNC_STATUS.SYNCED : SYNC_STATUS.PENDING,
+    syncStatus: SYNC_STATUS.SYNCED,
     createdBy: log.createdBy ?? 'kiosco',
   });
-  return created.id;
+  return { id, promise };
+}
+
+/**
+ * Comprueba en el SERVIDOR si un registro ya existe.
+ * Se usa antes de un reintento manual para no duplicar ni sobrescribir.
+ * @returns {Promise<boolean>}
+ */
+export async function logExistsOnServer(logId) {
+  const { db, doc, getDocFromServer } = await fs();
+  try {
+    const snapshot = await getDocFromServer(doc(db, ...logPath(logId)));
+    return snapshot.exists();
+  } catch (error) {
+    // Sin red o sin permiso de lectura: se propaga para que la interfaz avise.
+    throw error;
+  }
+}
+
+/**
+ * Reintenta el envío de un registro rechazado usando el MISMO id.
+ * Solo debe llamarse después de comprobar que no existe en el servidor.
+ */
+export async function retryLog(logId, log) {
+  const { db, doc, serverTimestamp, setDoc } = await fs();
+  await setDoc(doc(db, ...logPath(logId)), {
+    personId: log.personId,
+    personName: log.personName,
+    personRole: log.personRole,
+    action: log.action,
+    origin: log.origin,
+    clientTs: log.clientTs,
+    dayKey: log.dayKey,
+    deviceId: log.deviceId,
+    ts: serverTimestamp(),
+    syncStatus: SYNC_STATUS.SYNCED,
+    createdBy: log.createdBy ?? 'kiosco',
+  });
 }
 
 /** Elimina un registro (solo administración; en Fase 5 pasa a auditoría). */

@@ -1,10 +1,18 @@
 import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 /**
  * Configuración de Vite para el Sistema de Control de Asistencia HEPA.
+ *
  * - Todo el SDK y las librerías se empaquetan localmente (sin CDN).
  * - `base: './'` permite servir la app desde Firebase Hosting o desde
  *   cualquier subcarpeta sin cambiar rutas.
+ * - La PWA usa Workbox para el precache versionado del app shell.
+ *
+ * IMPORTANTE: NO se cachean las peticiones a Firestore ni a Authentication
+ * (firestore.googleapis.com, identitytoolkit.googleapis.com,
+ * securetoken.googleapis.com). De eso se encargan el SDK y su IndexedDB:
+ * interceptarlas rompería la cola offline y la sesión.
  */
 export default defineConfig({
   base: './',
@@ -18,4 +26,43 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 900,
   },
+  plugins: [
+    VitePWA({
+      // Sin recargas automáticas: la app avisa y el usuario decide.
+      registerType: 'prompt',
+      injectRegister: false,
+      // El manifest se mantiene a mano en public/manifest.json.
+      manifest: false,
+      includeAssets: ['img/Logo_HEPA.webp', 'img/icons/*.png', 'robots.txt'],
+      workbox: {
+        // Precache de TODO el build: incluye los chunks dinámicos
+        // (html5-qrcode, jspdf, xlsx, qrcode), el CSS estático y los íconos.
+        globPatterns: ['**/*.{js,css,html,webp,png,svg,woff2,json,txt}'],
+        // Los archivos grandes del build se precachean igual: la tablet debe
+        // poder exportar reportes sin conexión.
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        cleanupOutdatedCaches: true,
+        clientsClaim: false,
+        skipWaiting: false,
+        navigateFallback: 'index.html',
+        // Nunca interceptar rutas de Firebase ni de la API.
+        navigateFallbackDenylist: [/^\/__/],
+        runtimeCaching: [
+          {
+            // Estáticos no versionados (íconos, logos): rápido y actualizado.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.(?:webp|png|svg|woff2)$/.test(url.pathname),
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'hepa-estaticos',
+              expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+        ],
+      },
+      devOptions: {
+        // En desarrollo no se activa el SW para no interferir con el emulador.
+        enabled: false,
+      },
+    }),
+  ],
 });

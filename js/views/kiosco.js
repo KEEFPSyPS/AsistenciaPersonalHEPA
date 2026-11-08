@@ -14,11 +14,15 @@
 import { ACTION_ORDER, ACTIONS, MANUAL_ENTRY, MESSAGES, ORIGINS } from '../config.js';
 import { RESULT, lockoutRemainingSeconds, registrarAsistencia, validarCodigo } from '../asistencia.js';
 import { byId, setHidden, setText } from '../utils/dom.js';
-import { normalizeCode } from '../utils/id.js';
+import { getPersonShortName, normalizeCode } from '../utils/id.js';
 import { showToast } from '../ui/toast.js';
 import { icon } from '../ui/icons.js';
 import { avatarMarkup } from '../ui/render.js';
 import { isOnline } from '../firebase.js';
+import { queueSummary, syncNow } from '../offline/sync.js';
+import { clearLocalIndex } from '../offline/kioskIndex.js';
+import { cameraConstraints, cameraErrorMessage, getSavedCameraId, listCameras, saveCameraId } from '../pwa/camera.js';
+import { hasUpdate, applyUpdate, setUpdateGuard } from '../pwa/register-sw.js';
 
 /** Estado interno de la vista. */
 const view = {
@@ -66,23 +70,29 @@ function showFace(face) {
   });
 }
 
-/** Actualiza el indicador de conexión. */
-export function renderConnectionStatus(pendingCount = 0) {
+/** Actualiza el indicador de conexión y de pendientes. */
+export function renderConnectionStatus() {
   const bar = byId('connection-status');
   if (!bar) return;
   const text = bar.querySelector('.status-bar__text');
-  if (pendingCount > 0) {
+  const { pending, rejected } = queueSummary();
+
+  if (pending > 0) {
     bar.dataset.state = 'syncing';
-    setText(text, `Sincronizando (${pendingCount} pendientes)`);
-    return;
-  }
-  if (isOnline()) {
+    const suffix = rejected > 0 ? ` · ${rejected} rechazado${rejected === 1 ? '' : 's'}` : '';
+    setText(text, `Sincronizando (${pending} pendiente${pending === 1 ? '' : 's'})${suffix}`);
+  } else if (!isOnline()) {
+    bar.dataset.state = 'offline';
+    setText(text, 'Sin conexión');
+  } else {
     bar.dataset.state = 'online';
-    setText(text, 'En línea');
-    return;
+    setText(text, rejected > 0 ? `En línea · ${rejected} rechazado${rejected === 1 ? '' : 's'}` : 'En línea');
   }
-  bar.dataset.state = 'offline';
-  setText(text, 'Sin conexión');
+
+  const syncButton = byId('sync-now');
+  if (syncButton) setHidden(syncButton, pending === 0 && rejected === 0);
+  const installHint = byId('offline-hint');
+  if (installHint) setHidden(installHint, isOnline());
 }
 
 /* -------------------------------- Timers -------------------------------- */
@@ -146,19 +156,53 @@ async function startScanner() {
   showFace('scan');
   try {
     const { Html5Qrcode } = await import('html5-qrcode');
-    view.scanner = new Html5Qrcode('qr-reader');
-    await view.scanner.start(
-      { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 },
-      (decodedText) => {
+    const deviceId = getSavedCameraId();
+    view.scanner = new Html5Qrcode('qr-reader', {
+      verbose: false,
+      formatsToSupport: undefined,
+      useBarCodeDetectorIfSupported: true,
+    });
+    const config = { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 };
+    try {
+      await view.scanner.start(cameraConstraints(deviceId), config, (decodedText) => {
         void handleScan(decodedText);
-      },
-    );
-  } catch {
+      });
+    } catch (error) {
+      // Si la cámara guardada ya no existe, se reintenta con la de por defecto.
+      if (deviceId && (error?.name === 'NotFoundError' || error?.name === 'OverconstrainedError')) {
+        await stopScanner();
+        view.scanner = new Html5Qrcode('qr-reader', { verbose: false });
+        await view.scanner.start(cameraConstraints(''), config, (decodedText) => {
+          void handleScan(decodedText);
+        });
+        showToast('La cámara guardada no está disponible. Se usó la predeterminada.', 'warning');
+      } else {
+        throw error;
+      }
+    }
+    void refreshCameraList();
+  } catch (error) {
     await stopScanner();
-    showToast('Cámara no disponible. Teclea tu código.', 'warning');
+    showToast(cameraErrorMessage(error), 'warning');
+    // El registro manual sigue disponible: no se bloquea el kiosco.
     await openKeypad();
   }
+}
+
+/** Rellena el selector de cámaras del dispositivo. */
+async function refreshCameraList() {
+  const select = byId('camera-select');
+  if (!select) return;
+  const cameras = await listCameras();
+  if (cameras.length < 2) {
+    setHidden(select, true);
+    return;
+  }
+  const saved = getSavedCameraId();
+  select.innerHTML = cameras
+    .map((camera) => `<option value="${camera.deviceId}" ${camera.deviceId === saved ? 'selected' : ''}>${camera.label}</option>`)
+    .join('');
+  setHidden(select, false);
 }
 
 /** Procesa el código leído por la cámara. */
@@ -314,7 +358,7 @@ function renderConfirm(person) {
   }
   const avatar = byId('confirm-avatar');
   if (avatar) avatar.innerHTML = avatarMarkup(person, 'lg');
-  setText('confirm-name', shortName(person.name));
+  setText('confirm-name', shortName(person.name) || '—');
   setText('confirm-role', person.role || 'Personal');
   byId('confirm-accept')?.focus();
 }
@@ -361,8 +405,12 @@ function messageForOutcome(outcome) {
       return MESSAGES.invalidCode;
     case RESULT.INVALID_ACTION:
       return MESSAGES.selectActionFirst;
+    case RESULT.OFFLINE_UNKNOWN:
+      return MESSAGES.offlineUnknownCode;
+    case RESULT.NOT_CONFIGURED:
+      return MESSAGES.notConfiguredOffline;
     case RESULT.SAVE_FAILED:
-      return MESSAGES.offline;
+      return MESSAGES.saveFailed;
     default:
       return MESSAGES.genericError;
   }
@@ -386,9 +434,12 @@ async function confirmCheck() {
     renderFeedback({
       tone: 'success',
       title: outcome.action.toast,
-      subtitle: shortName(outcome.person.name),
+      subtitle: outcome.queued
+        ? `${getPersonShortName(outcome.person.name)} · se enviará al reconectar`
+        : getPersonShortName(outcome.person.name),
       action: view.action,
     });
+    renderConnectionStatus();
     return;
   }
 
@@ -397,7 +448,7 @@ async function confirmCheck() {
   renderFeedback({
     tone: 'error',
     title: messageForOutcome(outcome),
-    subtitle: view.person ? shortName(view.person.name) : '',
+    subtitle: view.person ? getPersonShortName(view.person.name) : '',
     action: null,
   });
 }
@@ -465,6 +516,10 @@ export function initKiosco(handlers = {}) {
   const root = byId('view-kiosco');
   if (!root) return;
 
+  // El aviso de nueva versión solo se aplica cuando no hay registro en curso.
+  setUpdateGuard(canApplyUpdate);
+  showUpdateBanner(hasUpdate());
+
   root.addEventListener('click', async (event) => {
     const target = event.target.closest?.('[data-check], [data-key], [data-action]');
     if (!target) return;
@@ -508,9 +563,26 @@ export function initKiosco(handlers = {}) {
       case 'confirm-cancel':
         await resetKiosco({ keepAction: true });
         break;
+      case 'sync-now':
+        await handleSyncNow();
+        break;
+      case 'toggle-manual-entry':
+        await openKeypad();
+        break;
       case 'go-login':
+        // Al entrar como administrador se descarta el índice local del kiosco.
+        clearLocalIndex();
         await resetKiosco();
         handlers.onGoLogin?.();
+        break;
+      case 'new-version':
+        await handleUpdate();
+        break;
+      case 'install-app':
+        handlers.onInstall?.();
+        break;
+      case 'toggle-fullscreen':
+        handlers.onToggleFullscreen?.();
         break;
       case 'go-kiosco':
         if (byId('login-password')) byId('login-password').value = '';
@@ -519,6 +591,15 @@ export function initKiosco(handlers = {}) {
       default:
         break;
     }
+  });
+
+  // Selector de cámara: recuerda la elegida en este dispositivo.
+  byId('camera-select')?.addEventListener('change', async (event) => {
+    const deviceId = event.target.value;
+    saveCameraId(deviceId);
+    showToast('Cámara actualizada', 'success');
+    await stopScanner();
+    await startScanner();
   });
 
   // Teclado físico: escribe sobre la pantalla de tecleo aunque el foco se pierda.
@@ -566,8 +647,51 @@ export function activeAction() {
   return view.action;
 }
 
-/** Cara visible del kiosco (útil para pruebas). */
+/** Cara visible del kiosco (útil para pruebas y actualizaciones). */
 export function activeFace() {
   return view.face;
+}
+
+/* -------------------------- Sincronización y versión -------------------------- */
+
+/** Botón "Sincronizar ahora". */
+async function handleSyncNow() {
+  if (!isOnline()) {
+    showToast('Sin conexión. Se enviará automáticamente al reconectar.', 'warning');
+    return;
+  }
+  const button = byId('sync-now');
+  button?.setAttribute('aria-busy', 'true');
+  try {
+    await syncNow();
+    showToast('Sincronización solicitada', 'success');
+  } catch {
+    showToast('No se pudo sincronizar todavía. Se reintentará.', 'warning');
+  } finally {
+    button?.removeAttribute('aria-busy');
+    renderConnectionStatus();
+  }
+}
+
+/**
+ * Indica si es un momento seguro para aplicar una actualización:
+ * no debe haber un registro en curso, ni cámara activa, ni confirmación.
+ */
+export function canApplyUpdate() {
+  const idle = view.face === 'actions' && !view.person && !view.code;
+  return idle;
+}
+
+/** Muestra u oculta el aviso de nueva versión. */
+export function showUpdateBanner(visible) {
+  setHidden('version-banner', !visible);
+}
+
+/** Aplica la actualización pendiente respetando el estado del kiosco. */
+async function handleUpdate() {
+  const applied = await applyUpdate();
+  if (!applied) {
+    showToast('Hay un registro en curso. La actualización se aplicará al terminar.', 'info');
+  }
 }
 

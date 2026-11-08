@@ -18,6 +18,24 @@ import {
 } from '../js/asistencia.js';
 import { MANUAL_ENTRY } from '../js/config.js';
 import { state } from '../js/state.js';
+import { clearLedger, readLedger } from '../js/offline/ledger.js';
+import { clearLocalIndex, writeLocalIndex } from '../js/offline/kioskIndex.js';
+import { resetCounters } from '../js/offline/counters.js';
+
+/** Doble de localStorage en memoria. */
+function installLocalStorageStub() {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+    clear: () => store.clear(),
+    key: (index) => Array.from(store.keys())[index] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+}
 
 /** Personas ficticias usadas en las pruebas. */
 const ANA = { id: 'HEPA-101', code: 'HEPA-101', name: 'Ana Lucía Ramírez', role: 'Almacén', active: true };
@@ -33,6 +51,7 @@ function setupDeps(overrides = {}) {
   created = [];
   __setDependencies({
     now: () => clock,
+    isOnline: () => true,
     getPersonByCode: async (code) => {
       if (code === ANA.code) return ANA;
       if (code === OTRA.code) return OTRA;
@@ -41,13 +60,20 @@ function setupDeps(overrides = {}) {
     },
     createLog: async (log) => {
       created.push(log);
-      return `log-${created.length}`;
+      // Contrato de la Fase 3: devuelve el id y la promesa del servidor.
+      return { id: log.id, promise: Promise.resolve() };
     },
+    findInIndex: () => null,
+    hasLocalIndex: () => false,
     ...overrides,
   });
 }
 
 beforeEach(() => {
+  installLocalStorageStub();
+  resetCounters();
+  clearLedger();
+  clearLocalIndex();
   state.logs = [];
   setupDeps();
 });
@@ -260,3 +286,202 @@ describe('validaciones de entrada', () => {
     expect(created[0].personId).toBe(ANA.id);
   });
 });
+
+/* ------------------------------ Offline (Fase 3) ------------------------------ */
+
+describe('registro sin conexión', () => {
+  /** Índice local con dos personas para validar sin red. */
+  function indexConPersonas() {
+    writeLocalIndex({
+      updatedAt: 1,
+      people: [
+        { code: ANA.code, name: 'Ana R.', active: true },
+        { code: JORGE.code, name: 'Jorge P.', active: false },
+      ],
+    });
+  }
+
+  function depsOffline(mas = {}) {
+    return {
+      now: () => clock,
+      isOnline: () => false,
+      getPersonByCode: async () => ANA,
+      createLog: async (log) => {
+        created.push(log);
+        return { id: log.id, promise: Promise.resolve() };
+      },
+      ...mas,
+    };
+  }
+
+  it('valida un código con el índice local cuando no hay red', async () => {
+    indexConPersonas();
+    __setDependencies(depsOffline({
+      getPersonByCode: async () => {
+        throw new Error('no debería llamarse sin red');
+      },
+    }));
+    const outcome = await validarCodigo(ANA.code);
+    expect(outcome.ok).toBe(true);
+    expect(outcome.source).toBe('index');
+  });
+
+  it('registra sin red y confirma al usuario con QUEUED', async () => {
+    indexConPersonas();
+    __setDependencies(depsOffline());
+    const outcome = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA', origin: 'manual' });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.code).toBe(RESULT.QUEUED);
+    expect(outcome.queued).toBe(true);
+    expect(created).toHaveLength(1);
+    expect(created[0].clientTs).toBe(clock);
+    expect(created[0].id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('sin red y sin índice avisa que no está configurado', async () => {
+    __setDependencies(depsOffline({ hasLocalIndex: () => false, findInIndex: () => null }));
+    const outcome = await validarCodigo(ANA.code);
+    expect(outcome.code).toBe(RESULT.NOT_CONFIGURED);
+  });
+
+  it('sin red, con índice y código desconocido: no inventa el registro', async () => {
+    indexConPersonas();
+    __setDependencies(depsOffline({ hasLocalIndex: () => true, findInIndex: () => null }));
+    const outcome = await registrarAsistencia({ code: 'HEPA-999', action: 'ENTRADA' });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.code).toBe(RESULT.OFFLINE_UNKNOWN);
+    expect(created).toHaveLength(0);
+  });
+
+  it('rechaza a una persona inactiva usando el índice local', async () => {
+    indexConPersonas();
+    __setDependencies(depsOffline());
+    const outcome = await registrarAsistencia({ code: JORGE.code, action: 'ENTRADA' });
+    expect(outcome.code).toBe(RESULT.INACTIVE);
+    expect(created).toHaveLength(0);
+  });
+
+  it('el anti-duplicado funciona sin red', async () => {
+    indexConPersonas();
+    __setDependencies(depsOffline());
+    const first = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    expect(first.ok).toBe(true);
+    clock += 2000;
+    const second = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    expect(second.code).toBe(RESULT.DUPLICATE);
+    expect(created).toHaveLength(1);
+  });
+
+  it('el anti-duplicado sobrevive a una recarga (F5) sin red', async () => {
+    indexConPersonas();
+    const deps = depsOffline();
+    __setDependencies(deps);
+    await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    // Simula F5: se reinstalan las dependencias pero localStorage persiste.
+    __setDependencies(deps);
+    clock += 2000;
+    const afterReload = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    expect(afterReload.code).toBe(RESULT.DUPLICATE);
+  });
+
+  it('anota el envío en el registro local como pendiente', async () => {
+    indexConPersonas();
+    __setDependencies(depsOffline({ createLog: async (log) => ({ id: log.id, promise: new Promise(() => {}) }) }));
+    const outcome = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    const entries = readLedger();
+
+/* ----------------------- Confirmación y rechazo del servidor ----------------------- */
+
+describe('confirmación y rechazo del servidor', () => {
+  function depsConPromesa(writePromise) {
+    return {
+      now: () => clock,
+      isOnline: () => true,
+      getPersonByCode: async () => ANA,
+      createLog: async (log) => ({ id: log.id, promise: writePromise }),
+    };
+  }
+
+  it('marca el envío como sincronizado cuando el servidor confirma', async () => {
+    let resolveWrite;
+    const writePromise = new Promise((resolve) => {
+      resolveWrite = resolve;
+    });
+    __setDependencies(depsConPromesa(writePromise));
+    const outcome = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    expect(outcome.code).toBe(RESULT.CREATED);
+    resolveWrite();
+    await writePromise;
+    await Promise.resolve();
+    const entry = readLedger().find((item) => item.id === outcome.logId);
+    expect(entry.state).toBe('synced');
+  });
+
+  it('marca el envío como rechazado con el código de error del servidor', async () => {
+    let rejectWrite;
+    const writePromise = new Promise((resolve, reject) => {
+      rejectWrite = reject;
+    });
+    __setDependencies(depsConPromesa(writePromise));
+    const outcome = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    // El usuario NO se queda esperando: recibe su confirmación.
+    expect(outcome.ok).toBe(true);
+    rejectWrite(Object.assign(new Error('denegado'), { code: 'permission-denied' }));
+    await writePromise.catch(() => {});
+    await Promise.resolve();
+    const entry = readLedger().find((item) => item.id === outcome.logId);
+    expect(entry.state).toBe('rejected');
+    expect(entry.errorCode).toBe('permission-denied');
+  });
+
+  it('un rechazo queda visible y no se borra al registrar otro check', async () => {
+    let rejectWrite;
+    const writePromise = new Promise((resolve, reject) => {
+      rejectWrite = reject;
+    });
+    __setDependencies(depsConPromesa(writePromise));
+    const first = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    rejectWrite(Object.assign(new Error('denegado'), { code: 'permission-denied' }));
+    await writePromise.catch(() => {});
+
+    setupDeps();
+    clock += 1000;
+    await registrarAsistencia({ code: ANA.code, action: 'SALIDA' });
+
+    const rejected = readLedger().filter((item) => item.state === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].id).toBe(first.logId);
+  });
+
+  it('cada check usa un UUID distinto (dos escaneos = dos registros)', async () => {
+    setupDeps();
+    await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    clock += 1000;
+    await registrarAsistencia({ code: ANA.code, action: 'SALIDA' });
+    expect(created[0].id).not.toBe(created[1].id);
+  });
+
+  it('guardar de inmediato nunca bloquea la interfaz (no espera al servidor)', async () => {
+    let resolved = false;
+    const neverResolves = new Promise(() => {});
+    __setDependencies({
+      now: () => clock,
+      isOnline: () => true,
+      getPersonByCode: async () => ANA,
+      createLog: async (log) => {
+        resolved = true;
+        return { id: log.id, promise: neverResolves };
+      },
+    });
+    const outcome = await registrarAsistencia({ code: ANA.code, action: 'ENTRADA' });
+    expect(resolved).toBe(true);
+    expect(outcome.ok).toBe(true); // No se quedó esperando la promesa del servidor.
+  });
+});
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0].id).toBe(outcome.logId);
+    expect(entries[0].state).toBe('pending');
+  });
+});
+

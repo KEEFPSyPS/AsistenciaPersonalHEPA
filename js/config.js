@@ -133,10 +133,33 @@ export const ROLES = Object.freeze({
 /** Claves de almacenamiento local propias de la app. */
 export const STORAGE_KEYS = Object.freeze({
   deviceId: 'hepa.deviceId',
+  /** Registro de estado de los envíos (pending / synced / rejected). */
   pendingLogs: 'hepa.pendingLogs',
   theme: 'hepa.theme',
-  /** Índice mínimo del kiosco para validar códigos sin red (Fase 3). */
+  /** Índice mínimo del kiosco para validar códigos sin red. */
   kioskIndex: 'hepa.kioskIndex',
+  /** Contadores de seguridad: intentos fallidos, bloqueo y anti-duplicado. */
+  counters: 'hepa.counters',
+  /** Cámara elegida por el dispositivo. */
+  cameraId: 'hepa.cameraId',
+});
+
+/**
+ * Parámetros de la cola offline y de la sincronización.
+ * Cambiar aquí afecta a toda la aplicación.
+ */
+export const OFFLINE = Object.freeze({
+  /**
+   * Segundos que se espera la confirmación del servidor antes de marcar un
+   * envío como rechazado (respaldo para envíos que quedaron colgados).
+   */
+  rejectionWindowSeconds: 90,
+  /** Intervalo de comprobación de la cola mientras la app está abierta. */
+  syncIntervalSeconds: 30,
+  /** Máximo de envíos que se conservan en el registro local. */
+  maxEntries: 500,
+  /** Días que se conservan los envíos sincronizados en el registro local. */
+  syncedRetentionDays: 7,
 });
 
 /** Colecciones de Firestore (las rutas reales se resuelven en paths.js). */
@@ -159,6 +182,12 @@ export const KIOSK_INDEX_DOC = 'kiosk_index';
 export const MESSAGES = Object.freeze({
   genericError: 'Ocurrió un error inesperado. Intenta de nuevo.',
   offline: 'Sin conexión. El registro se guardará y se enviará al reconectar.',
+  queuedOffline: 'Registrado sin conexión. Se enviará automáticamente.',
+  /** Sin red y el código no está en el índice local del dispositivo. */
+  offlineUnknownCode: 'Sin conexión: no puedo verificar este código. Inténtalo cuando vuelva la red.',
+  /** El dispositivo nunca abrió la app con internet. */
+  notConfiguredOffline: 'Abre la app con internet al menos una vez para configurarla.',
+  saveFailed: 'No se pudo guardar el registro. Avisa al administrador.',
   notFoundCode: 'Ese código no existe. Verifícalo con el administrador.',
   inactivePerson: 'Esta persona está inactiva. Contacta al administrador.',
   duplicateCheck: 'Ya se registró esta misma acción hace un momento. Espera un minuto.',

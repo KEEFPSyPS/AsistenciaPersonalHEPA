@@ -9,9 +9,10 @@
  */
 import { ACTIONS, STORAGE_KEYS } from './config.js';
 import { initAuth, logoutAdmin, onSessionChange } from './auth.js';
-import { onConnectivityChange, validateConfig } from './firebase.js';
+import { onConnectivityChange, validateConfig, isOnline } from './firebase.js';
 import {
   deleteLog,
+  readKioskIndex,
   subscribeLeaves,
   subscribeLogs,
   subscribePermits,
@@ -23,15 +24,18 @@ import { initModals } from './ui/modals.js';
 import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
-import { byId } from './utils/dom.js';
-import { initKiosco, renderConnectionStatus } from './views/kiosco.js';
+import { byId, setHidden } from './utils/dom.js';
+import { initKiosco, renderConnectionStatus, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser } from './views/login.js';
 import {
   applyFilters,
   clearFilters,
+  exportRejectedCsv,
   renderFilterChips,
   renderLogs,
+  renderQueue,
   switchAdminTab,
+  syncFromAdmin,
 } from './views/admin.js';
 import { initPeople, renderPeople } from './views/personas.js';
 import { initRecords, renderRecords } from './views/registros.js';
@@ -42,6 +46,12 @@ import {
   exportVisibleLogsToPdf,
   shareVisibleLogs,
 } from './views/reportes.js';
+import { clearLocalIndex, writeLocalIndex } from './offline/kioskIndex.js';
+import { onQueueChange, startSyncLoop, stopSyncLoop, syncNow } from './offline/sync.js';
+import { initServiceWorker, requestPersistentStorage } from './pwa/register-sw.js';
+import { initInstallPrompt, promptInstall } from './pwa/install.js';
+import { enableWakeLock } from './pwa/wakelock.js';
+import { toggleFullscreen } from './pwa/fullscreen.js';
 
 /* ------------------------------ Tema claro/oscuro ------------------------------ */
 
@@ -135,6 +145,8 @@ function initAdminPanel() {
       case 'logout':
         permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
         clearSubscriptions();
+        // Índice del kiosco: se borra al cerrar sesión en este dispositivo.
+        clearLocalIndex();
         await logoutAdmin();
         showView(VIEWS.KIOSCO);
         showToast('Sesión cerrada', 'info');
@@ -165,6 +177,12 @@ function initAdminPanel() {
         break;
       case 'delete-log':
         await removeLog(target.dataset.id);
+        break;
+      case 'export-rejected':
+        exportRejectedCsv();
+        break;
+      case 'sync-now-admin':
+        await syncFromAdmin();
         break;
       case 'close-modal':
         ['modal-qr', 'modal-person', 'modal-record'].forEach((id) => byId(id)?.classList.remove('is-open'));
@@ -218,9 +236,43 @@ async function bootstrap() {
     onCancel: () => showView(VIEWS.KIOSCO),
   });
 
+  /* ------------------------------ PWA ------------------------------ */
+  // Almacenamiento persistente: evita que el navegador borre la caché de
+  // Firestore, el índice del kiosco y el registro de envíos.
+  void requestPersistentStorage();
+  initServiceWorker({
+    onUpdateAvailable: () => {
+      showUpdateBanner(true);
+      showToast('Hay una nueva versión disponible.', 'info');
+    },
+  });
+
+  let installAvailable = false;
+  initInstallPrompt({
+    onAvailable: (available) => {
+      installAvailable = available;
+      setHidden('install-app', !available);
+    },
+  });
+
+  // La tablet del kiosco debe permanecer encendida; si el navegador no
+  // soporta la API, falla en silencio.
+  void enableWakeLock();
+
   initKiosco({
     onGoLogin: () => showView(VIEWS.LOGIN),
     onGoKiosco: () => showView(VIEWS.KIOSCO),
+    onInstall: async () => {
+      const outcome = await promptInstall();
+      if (outcome === 'accepted') showToast('Aplicación instalada', 'success');
+      else if (outcome === 'unavailable' && !installAvailable) {
+        showToast('Usa el menú de Chrome → "Instalar aplicación".', 'info');
+      }
+    },
+    onToggleFullscreen: async () => {
+      const active = await toggleFullscreen();
+      showToast(active ? 'Pantalla completa activada' : 'Pantalla completa desactivada', 'info');
+    },
   });
   switchAdminTab('logs');
   initPeople();
@@ -232,10 +284,25 @@ async function bootstrap() {
       renderPeople();
       renderLogs();
       renderRecords();
+      renderQueue();
     }
   });
 
-  onConnectivityChange(() => renderConnectionStatus());
+  /* ------------------- Conexión, cola e índice ------------------- */
+  onConnectivityChange(() => {
+    renderConnectionStatus();
+    if (isOnline()) {
+      void syncNow();
+      void refreshKioskIndex();
+    }
+  });
+
+  onQueueChange(() => {
+    renderConnectionStatus();
+    if (byId('queue-summary')) renderQueue();
+  });
+
+  startSyncLoop();
 
   onSessionChange(({ user }) => {
     renderAdminUser(user);
@@ -256,7 +323,31 @@ async function bootstrap() {
     renderConnectionStatus();
   }
 
-  window.addEventListener('pagehide', () => clearSubscriptions());
+  // Índice del kiosco: se intenta al arrancar (si hay red) para poder
+  // validar códigos después sin conexión.
+  void refreshKioskIndex();
+  renderConnectionStatus();
+
+  window.addEventListener('pagehide', () => {
+    clearSubscriptions();
+    stopSyncLoop();
+  });
+}
+
+/**
+ * Descarga el índice mínimo del kiosco y lo guarda en el dispositivo.
+ * Sin red se conserva el índice que ya estuviera guardado.
+ */
+async function refreshKioskIndex() {
+  if (!isOnline()) return;
+  try {
+    const index = await readKioskIndex();
+    if (index && Array.isArray(index.people)) {
+      writeLocalIndex({ updatedAt: index.updatedAt ?? Date.now(), people: index.people });
+    }
+  } catch {
+    // Sin índice en el servidor (aún no se ha creado): se sigue con el local.
+  }
 }
 
 bootstrap();

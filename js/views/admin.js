@@ -1,15 +1,18 @@
 /**
- * Panel de administración: pestañas, filtros de asistencias y exportación.
+ * Panel de administración: pestañas, filtros de asistencias, exportación y
+ * resumen de envíos pendientes/rechazados del dispositivo.
  */
 import { ACTION_ORDER, ACTIONS, MESSAGES } from '../config.js';
 import { state, visibleLogs } from '../state.js';
-import { byId, setText } from '../utils/dom.js';
+import { byId, escapeHtml, setText } from '../utils/dom.js';
 import { dayKeyRange, formatDateTime, formatDayKeyShort } from '../utils/format.js';
 import { deleteLog } from '../repository.js';
 import { showToast } from '../ui/toast.js';
 import { emptyStateMarkup, logRowMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
 import { permitsSummary } from '../utils/permisos.js';
+import { SEND_STATE, entriesByState, rejectedToCsv } from '../offline/ledger.js';
+import { queueSummary, syncNow } from '../offline/sync.js';
 
 /** Cambia de pestaña en el panel. */
 export function switchAdminTab(tabId) {
@@ -131,3 +134,88 @@ export function renderLogs() {
   }
   container.innerHTML = logs.map((log) => logRowMarkup(log, { permitsText: permitsTextFor(log.personId) })).join('');
 }
+
+/* --------------------- Cola offline del dispositivo (Fase 3) --------------------- */
+
+const STATE_LABELS = {
+  [SEND_STATE.PENDING]: 'Pendiente',
+  [SEND_STATE.REJECTED]: 'Rechazado',
+};
+
+/**
+ * Pinta el resumen de la cola local y la lista de pendientes y rechazados.
+ * Solo refleja lo registrado en ESTE dispositivo: la cola de envío real es
+ * la de Firestore y no se puede consultar entre dispositivos sin reglas.
+ */
+export function renderQueue() {
+  const summaryHost = byId('queue-summary');
+  const listHost = byId('queue-list');
+  if (!summaryHost || !listHost) return;
+
+  const { pending, rejected, synced, total } = queueSummary();
+  setText(
+    summaryHost,
+    total === 0
+      ? 'Sin envíos registrados en este dispositivo.'
+      : `${pending} pendiente${pending === 1 ? '' : 's'} · ${rejected} rechazado${rejected === 1 ? '' : 's'} · ${synced} sincronizado${synced === 1 ? '' : 's'}`,
+  );
+
+  const relevant = [
+    ...entriesByState(SEND_STATE.REJECTED),
+    ...entriesByState(SEND_STATE.PENDING),
+  ].slice(0, 40);
+
+  if (relevant.length === 0) {
+    listHost.innerHTML = `<li>${emptyStateMarkup('check', 'No hay envíos pendientes ni rechazados.')}</li>`;
+    return;
+  }
+
+  listHost.innerHTML = relevant.map((entry) => {
+    const actionLabel = ACTIONS[entry.action]?.label ?? entry.action ?? '—';
+    const when = formatDateTime(entry.clientTs);
+    const origin = entry.origin === 'manual' ? 'Manual' : 'QR';
+    const reason = entry.state === SEND_STATE.REJECTED
+      ? `<span class="badge badge--inactive">${escapeHtml(entry.errorCode || 'sin detalle')}</span>`
+      : '<span class="badge badge--pending">En cola</span>';
+    return `
+      <li class="queue-item" data-state="${entry.state}">
+        <span class="queue-item__state">${STATE_LABELS[entry.state] ?? entry.state}</span>
+        <span class="queue-item__main">
+          <strong>${escapeHtml(entry.personName ?? entry.personId ?? '—')}</strong>
+          <span class="queue-item__meta">${escapeHtml(actionLabel)} · ${escapeHtml(origin)} · ${escapeHtml(when)}</span>
+        </span>
+        ${reason}
+      </li>`;
+  }).join('');
+}
+
+/** Descarga un CSV con los envíos rechazados de este dispositivo. */
+export function exportRejectedCsv() {
+  const rejected = entriesByState(SEND_STATE.REJECTED);
+  if (rejected.length === 0) {
+    showToast('No hay registros rechazados para exportar.', 'info');
+    return;
+  }
+  const blob = new Blob([rejectedToCsv()], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'HEPA_Rechazados.csv';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  showToast('Archivo CSV descargado', 'success');
+}
+
+/** Fuerza una sincronización desde el panel. */
+export async function syncFromAdmin() {
+  try {
+    await syncNow();
+    renderQueue();
+    showToast('Sincronización solicitada', 'success');
+  } catch {
+    showToast('No se pudo sincronizar todavía. Se reintentará.', 'warning');
+  }
+}
+

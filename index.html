@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="HEPA Asistencia">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="manifest" href="/manifest.json">
-  <link rel="apple-touch-icon" href="/img/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/img/icons/apple-touch-icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/img/icons/icon-192.png">
   <link rel="preload" as="image" href="img/Logo_HEPA.webp" fetchpriority="high">
   <!--
@@ -36,6 +36,19 @@
       <div class="status-bar" id="connection-status" role="status" aria-live="polite">
         <span class="status-bar__dot" aria-hidden="true"></span>
         <span class="status-bar__text">En línea</span>
+        <button type="button" class="status-bar__action" data-action="sync-now" id="sync-now" hidden>
+          Sincronizar ahora
+        </button>
+      </div>
+
+      <p class="offline-hint" id="offline-hint" hidden>
+        Sin conexión: puedes seguir registrando; se enviará al reconectar.
+      </p>
+
+      <!-- Aviso de nueva versión: nunca recarga sola y respeta el registro en curso -->
+      <div class="version-banner" id="version-banner" role="status" aria-live="polite" hidden>
+        <span>Hay una nueva versión disponible.</span>
+        <button type="button" class="btn btn--primary btn--sm" data-action="new-version">Actualizar</button>
       </div>
 
       <p class="kiosk-action-chip" id="kiosk-current-action" hidden></p>
@@ -47,6 +60,10 @@
         <div class="scanner">
           <div class="scanner__frame"><div id="qr-reader" class="scanner__reader"></div></div>
         </div>
+        <label class="camera-picker" id="camera-picker" hidden>
+          <span class="field__label">Cámara</span>
+          <select id="camera-select" class="field__input"></select>
+        </label>
         <div class="kiosk-face__actions">
           <button type="button" class="btn btn--primary btn--big" data-action="open-keypad">
             Teclear mi código
@@ -106,6 +123,12 @@
 
       <div class="kiosco-footer">
         <nav class="kiosco-footer__nav">
+          <button type="button" class="link-button" data-action="install-app" id="install-app" hidden>
+            Instalar app
+          </button>
+          <button type="button" class="link-button" data-action="toggle-fullscreen" id="toggle-fullscreen">
+            Pantalla completa
+          </button>
           <button type="button" class="link-button" data-action="go-login">Administración</button>
         </nav>
       </div>
@@ -211,6 +234,28 @@
           <h2 class="panel__title">Equipo HEPA</h2>
           <button type="button" class="btn btn--primary" data-action="add-person">Nuevo</button>
         </div>
+
+        <!-- Pendientes y rechazados SOLO de este dispositivo -->
+        <section class="card queue-card" id="queue-card">
+          <div class="list-card__head">
+            <h3 class="list-card__title">Pendientes y rechazados de este dispositivo</h3>
+            <div class="panel__actions">
+              <button type="button" class="btn btn--ghost btn--sm" data-action="sync-now-admin">Sincronizar</button>
+              <button type="button" class="btn btn--danger btn--sm" data-action="export-rejected">
+                Exportar rechazados
+              </button>
+            </div>
+          </div>
+          <div class="queue-card__body">
+            <p class="queue-card__summary" id="queue-summary" aria-live="polite">—</p>
+            <p class="field__help">
+              Solo se muestran los envíos registrados en este dispositivo. La vista
+              entre dispositivos llegará con las reglas de la Fase 5.
+            </p>
+            <ul class="queue-list" id="queue-list"></ul>
+          </div>
+        </section>
+
         <div id="people-container" class="people-grid">
           <p class="list-placeholder">Cargando personal…</p>
         </div>
@@ -343,7 +388,7 @@
       <p id="confirm-message" class="modal__text">¿Deseas continuar?</p>
       <div class="modal__actions">
         <button type="button" class="btn btn--ghost" data-action="confirm-cancel">Cancelar</button>
-        <button type="button" class="btn btn--danger" data-action="confirm-accept" id="confirm-accept">Eliminar</button>
+        <button type="button" class="btn btn--danger" data-action="confirm-accept" id="dialog-accept">Eliminar</button>
       </div>
     </div>
   </div>

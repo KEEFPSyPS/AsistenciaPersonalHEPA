@@ -841,6 +841,60 @@ ol {
   background: var(--color-info);
 }
 
+.status-bar__action {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: #fff;
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.status-bar__action[aria-busy='true'] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.offline-hint {
+  align-self: center;
+  max-width: 34rem;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: rgb(180 83 9 / 12%);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Aviso de nueva versión (nunca recarga sola) */
+.version-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-brand);
+  color: #fff;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.version-banner .btn {
+  min-height: 34px;
+}
+
+/* Selector de cámara en el kiosco */
+.camera-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: min(100%, 20rem);
+}
+
 /* --------------------------------- Kiosco --------------------------------- */
 .action-grid {
   display: grid;
@@ -1522,6 +1576,72 @@ ol {
 .person-card__actions .btn-icon {
   width: 2.5rem;
   height: 2.5rem;
+}
+
+/* ------------------- Cola offline del dispositivo (Fase 3) ------------------- */
+
+.queue-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+
+.queue-card__summary {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 32dvh;
+  overflow-y: auto;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+}
+
+.queue-item:last-child {
+  border-bottom: 0;
+}
+
+.queue-item__state {
+  flex: none;
+  min-width: 5.5rem;
+  font-size: var(--text-xs);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.queue-item[data-state='rejected'] .queue-item__state {
+  color: var(--color-danger);
+}
+
+.queue-item[data-state='pending'] .queue-item__state {
+  color: var(--color-warning);
+}
+
+.queue-item__main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.queue-item__meta {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .config-error {

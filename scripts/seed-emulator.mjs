@@ -107,6 +107,17 @@ async function seed() {
     createdAt: Timestamp.fromDate(at(60 * 24 * 4)),
   });
 
+  /* ------------------------- Índice del kiosco ------------------------- */
+  // Permite validar códigos sin conexión. Solo datos mínimos.
+  await setDoc(doc(db, 'settings', 'kiosk_index'), {
+    updatedAt: Timestamp.fromDate(at(1)),
+    people: PEOPLE.map((person) => ({
+      code: person.code,
+      name: person.name.split(/\s+/)[0] + ' ' + person.name.split(/\s+/).pop()[0] + '.',
+      active: person.active !== false,
+    })),
+  });
+
   /* ------------------------------- Registros ------------------------------- */
   const logs = [
     { person: 'HEPA-101', action: 'ENTRADA', origin: 'qr', minutesAgo: 480 },
