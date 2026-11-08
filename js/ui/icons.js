@@ -62,7 +62,8 @@ export function injectSprite() {
   const holder = document.createElement('div');
   holder.id = 'hepa-sprite';
   holder.setAttribute('aria-hidden', 'true');
-  holder.style.display = 'none';
+  // La clase oculta el sprite sin usar `style` inline (CSP estricta).
+  holder.className = 'sprite-holder';
   holder.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${symbols}</svg>`;
   document.body.prepend(holder);
 }

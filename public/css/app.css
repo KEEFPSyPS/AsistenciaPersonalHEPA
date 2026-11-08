@@ -800,6 +800,28 @@ textarea:focus-visible {
   font-size: var(--text-lg);
 }
 
+/*
+ * 12 tonos estables para el avatar. Sustituyen al color inline para que la
+ * CSP pueda ser estricta (sin 'unsafe-inline' en style-src).
+ */
+.avatar--c0 { background: #1d4ed8; }
+.avatar--c1 { background: #b91c1c; }
+.avatar--c2 { background: #047857; }
+.avatar--c3 { background: #7c2d12; }
+.avatar--c4 { background: #6d28d9; }
+.avatar--c5 { background: #0369a1; }
+.avatar--c6 { background: #a16207; }
+.avatar--c7 { background: #be123c; }
+.avatar--c8 { background: #0f766e; }
+.avatar--c9 { background: #4338ca; }
+.avatar--c10 { background: #9a3412; }
+.avatar--c11 { background: #374151; }
+
+/* Sprite de íconos: oculto sin estilo inline */
+.sprite-holder {
+  display: none;
+}
+
 /* -------------------------------- Listas -------------------------------- */
 .list-card {
   overflow: hidden;

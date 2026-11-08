@@ -4,7 +4,7 @@
  * `data-*` y delegación de eventos.
  */
 import { ACTIONS } from '../config.js';
-import { colorFromString, initialsOf } from '../utils/id.js';
+import { initialsOf } from '../utils/id.js';
 import { escapeHtml } from '../utils/dom.js';
 import { formatTime, formatDate } from '../utils/format.js';
 import { icon } from './icons.js';
@@ -16,8 +16,23 @@ export function avatarMarkup(person, size = 'md') {
   if (photoUrl) {
     return `<img class="avatar avatar--${size}" src="${escapeHtml(photoUrl)}" alt="Foto de ${escapeHtml(name)}" loading="lazy">`;
   }
-  const color = colorFromString(person?.code ?? name);
-  return `<span class="avatar avatar--${size}" style="--avatar-color:${color}" aria-hidden="true">${escapeHtml(initialsOf(name))}</span>`;
+  // El color se aplica con una clase predecible (sin estilos inline: CSP estricta).
+  const colorClass = avatarColorClass(person?.code ?? name);
+  return `<span class="avatar avatar--${size} ${colorClass}" aria-hidden="true">${escapeHtml(initialsOf(name))}</span>`;
+}
+
+/**
+ * Clase de color estable a partir de un texto.
+ * Hay 12 tonos definidos en CSS; el mismo código siempre da el mismo color.
+ */
+export function avatarColorClass(seed) {
+  const value = String(seed ?? '');
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash << 5) - hash + value.charCodeAt(index);
+    hash |= 0;
+  }
+  return `avatar--c${Math.abs(hash) % 12}`;
 }
 
 /** Etiqueta legible de un check. */

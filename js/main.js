@@ -35,7 +35,7 @@ import { initModals } from './ui/modals.js';
 import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
-import { byId, setHidden } from './utils/dom.js';
+import { byId, setHidden, setText } from './utils/dom.js';
 import { initKiosco, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser } from './views/login.js';
 import {
