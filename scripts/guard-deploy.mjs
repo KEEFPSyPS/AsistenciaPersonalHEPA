@@ -1,50 +1,96 @@
 /**
- * Bloquea los despliegues de Firebase hasta la Fase 5.
- *
- * Motivo: en la Fase 2 la sección "firestore" de firebase.json apunta a
- * `firestore.rules.dev`, que son reglas PERMISIVAS solo para el emulador.
- * Desplegarlas al proyecto real abriría la base de datos a cualquiera.
- * Este script es la pre-condición de los scripts `deploy:*` de package.json.
+ * Guarda de despliegue: exige una confirmación explícita y verifica que las
+ * reglas de producción estén en su sitio antes de permitir publicar.
  *
  * Uso:
- *   node scripts/guard-deploy.mjs hosting
- *   node scripts/guard-deploy.mjs firestore
+ *   node scripts/guard-deploy.mjs hosting   --confirmo-despliegue-a-produccion
+ *   node scripts/guard-deploy.mjs firestore --confirmo-despliegue-a-produccion
+ *
+ * Sin la bandera el script ABORTA: así un despliegue a producción nunca ocurre
+ * por accidente.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
-const target = process.argv[2] ?? 'todos';
+const CONFIRM_FLAG = '--confirmo-despliegue-a-produccion';
+const args = process.argv.slice(2);
+const target = args.find((arg) => !arg.startsWith('--')) ?? 'todos';
+const confirmed = args.includes(CONFIRM_FLAG);
 const root = process.cwd();
 
-/** Verifica si firebase.json apunta a las reglas de desarrollo. */
-function firestorePointsToDevRules() {
-  try {
-    const config = JSON.parse(fs.readFileSync(path.join(root, 'firebase.json'), 'utf8'));
-    const rules = config?.firestore?.rules ?? '';
-    return rules.includes('.dev');
-  } catch {
-    return false;
+/** Comprobaciones de seguridad mínimas antes de desplegar. */
+function preflight() {
+  const problems = [];
+
+  const configPath = path.join(root, 'firebase.json');
+  if (!fs.existsSync(configPath)) {
+    problems.push('No existe firebase.json.');
+  } else {
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if ((config?.firestore?.rules ?? '') !== 'firestore.rules') {
+      problems.push(`firebase.json apunta a "${config?.firestore?.rules}" en lugar de "firestore.rules".`);
+    }
+    if ((config?.storage?.rules ?? '') !== 'storage.rules') {
+      problems.push('firebase.json no apunta a storage.rules.');
+    }
   }
+
+  const rulesPath = path.join(root, 'firestore.rules');
+  if (!fs.existsSync(rulesPath)) {
+    problems.push('No existe firestore.rules.');
+  } else {
+    const rules = fs.readFileSync(rulesPath, 'utf8');
+    if (/allow\s+read,\s*write:\s*if\s+true/.test(rules)) {
+      problems.push('firestore.rules contiene "allow read, write: if true" (permisivo).');
+    }
+    if (!/allow\s+update,\s*delete:\s*if\s+false/.test(rules)) {
+      problems.push('firestore.rules no bloquea update/delete de asistencias.');
+    }
+  }
+
+  if (fs.existsSync(path.join(root, 'firestore.rules.dev'))) {
+    problems.push('Sigue existiendo firestore.rules.dev: elimínalo antes de desplegar.');
+  }
+
+  if (!fs.existsSync(path.join(root, 'dist', 'index.html'))) {
+    problems.push('No hay build en dist/: ejecuta "npm run build".');
+  }
+
+  return problems;
 }
 
-const rulesAreDev = firestorePointsToDevRules();
+const problems = preflight();
 
-const message = `
-⛔ Despliegue bloqueado.
+if (problems.length > 0) {
+  console.error('\n⛔ Despliegue bloqueado por las comprobaciones previas:\n');
+  problems.forEach((problem) => console.error(`   · ${problem}`));
+  console.error('\nCorrige los puntos anteriores y vuelve a intentarlo.\n');
+  process.exit(1);
+}
 
-  Objetivo solicitado: ${target}
-  Reglas de Firestore en firebase.json: ${rulesAreDev ? 'firestore.rules.dev (PERMISIVAS)' : 'no configuradas'}
+if (!confirmed) {
+  console.error(`
+⛔ Despliegue bloqueado: falta la confirmación explícita.
 
-  Los despliegues están deshabilitados porque:
-    · Las reglas actuales son de desarrollo y permiten escribir a cualquiera.
-    · La migración de datos al nuevo modelo aún no se ha ejecutado.
-    · El despliegue requiere aprobación explícita del responsable (Fase 6).
+  Objetivo: ${target}
 
-  Para habilitarlo en la Fase 5:
-    1. Crear firestore.rules con reglas de mínimo privilegio.
-    2. Apuntar "firestore.rules" de firebase.json a ese archivo.
-    3. Sustituir este script por el comando real de Firebase.
-`;
+  Las comprobaciones previas pasaron (reglas de producción, sin reglas de
+  desarrollo, build presente). Para desplegar de verdad, repite el comando
+  añadiendo la bandera:
 
-console.error(message);
-process.exit(1);
+    node scripts/guard-deploy.mjs ${target} ${CONFIRM_FLAG}
+
+  Este paso manual evita publicar por accidente en el proyecto real.
+`);
+  process.exit(1);
+}
+
+const only = target === 'todos' ? 'hosting,firestore,storage' : target;
+console.log(`\n▶ Desplegando: ${only}\n`);
+const result = spawnSync(
+  process.platform === 'win32' ? 'npx.cmd' : 'npx',
+  ['firebase', 'deploy', '--only', only],
+  { stdio: 'inherit', shell: true },
+);
+process.exit(result.status ?? 0);

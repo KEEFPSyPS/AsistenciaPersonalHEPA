@@ -10,6 +10,7 @@ import { showToast } from '../ui/toast.js';
 import { closeModal, openModal } from '../ui/modals.js';
 import { emptyStateMarkup, personCardMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
+import { audit, changedFieldNames } from '../utils/audit.js';
 
 /** Pinta la rejilla de personas. */
 export function renderPeople() {
@@ -38,6 +39,7 @@ async function togglePersonActive(personId, active) {
       active,
       photoUrl: person.photoUrl,
     });
+    await audit('employee.status', `employees/${person.code}`, ['active']);
     showToast(active ? 'Persona activada' : 'Persona desactivada', 'success');
   } catch {
     showToast('No se pudo cambiar el estado. Revisa tu conexión.', 'error');
@@ -140,11 +142,14 @@ async function savePerson() {
   submit?.setAttribute('aria-busy', 'true');
   try {
     if (state.editingPersonId) {
+      const before = personById(state.editingPersonId);
       await updatePerson(state.editingPersonId, data);
+      await audit('employee.update', `employees/${data.code}`, changedFieldNames(before ?? {}, data));
       showToast('Persona actualizada', 'success');
       closeModal('modal-person');
     } else {
       await createPerson(data);
+      await audit('employee.create', `employees/${data.code}`, ['code', 'name', 'role', 'active']);
       showToast('Persona guardada', 'success');
       closeModal('modal-person');
       // El QR se muestra después del alta, con el código capturado.
@@ -187,6 +192,7 @@ async function removePerson(personId) {
   if (!accepted) return;
   try {
     await deletePerson(personId);
+    await audit('employee.delete', `employees/${person.code}`, ['code', 'name', 'role']);
     showToast('Persona eliminada', 'success');
   } catch {
     showToast('No se pudo eliminar. Revisa tu conexión e inténtalo de nuevo.', 'error');

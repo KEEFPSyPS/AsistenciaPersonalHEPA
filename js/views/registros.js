@@ -11,6 +11,12 @@ import { closeModal, openModal } from '../ui/modals.js';
 import { emptyStateMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
 import { icon } from '../ui/icons.js';
+import { audit } from '../utils/audit.js';
+
+/** Código de la persona a partir de su id de documento. */
+function personCode(personId) {
+  return personById(personId)?.code ?? personId;
+}
 
 /** Cambia entre permisos e incapacidades. */
 export function switchRecordType(type) {
@@ -134,6 +140,7 @@ async function saveRecord() {
         return;
       }
       await createPermit(personId, { motivo, fecha });
+      await audit('permit.create', `employees/${personCode(personId)}/permisos`, ['motivo', 'fecha']);
       showToast('Permiso guardado', 'success');
     } else {
       const tipo = byId('record-tipo')?.value?.trim() ?? '';
@@ -148,6 +155,8 @@ async function saveRecord() {
         return;
       }
       await createLeave(personId, { tipo, inicio, fin });
+      // Dato de salud: se audita el evento, nunca el contenido clínico.
+      await audit('leave.create', `employees/${personCode(personId)}/incapacidades`, ['inicio', 'fin']);
       showToast('Incapacidad guardada', 'success');
     }
     closeModal('modal-record');
@@ -164,8 +173,13 @@ async function removeRecord(personId, recordId, type) {
   });
   if (!accepted) return;
   try {
-    if (type === 'permiso') await deletePermit(personId, recordId);
-    else await deleteLeave(personId, recordId);
+    if (type === 'permiso') {
+      await deletePermit(personId, recordId);
+      await audit('permit.delete', `employees/${personCode(personId)}/permisos/${recordId}`, ['motivo']);
+    } else {
+      await deleteLeave(personId, recordId);
+      await audit('leave.delete', `employees/${personCode(personId)}/incapacidades/${recordId}`, ['inicio', 'fin']);
+    }
     showToast(type === 'permiso' ? 'Permiso eliminado' : 'Incapacidad eliminada', 'success');
   } catch {
     showToast('No se pudo eliminar. Revisa tu conexión e inténtalo de nuevo.', 'error');

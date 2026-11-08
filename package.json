@@ -18,7 +18,9 @@
     "verify:encoding": "node tools/check-encoding.mjs",
     "deploy:hosting": "node scripts/guard-deploy.mjs hosting",
     "deploy:firestore": "node scripts/guard-deploy.mjs firestore",
-    "deploy": "node scripts/guard-deploy.mjs todos"
+    "deploy": "node scripts/guard-deploy.mjs todos",
+    "claims": "node scripts/set-claims.mjs",
+    "test:all": "npm run test && npm run test:rules"
   },
   "dependencies": {
     "firebase": "^11.9.0",

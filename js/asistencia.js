@@ -17,7 +17,7 @@
  *    como sincronizado y al rechazarse lo marca como rechazado con su
  *    código de error (nunca se pierde en silencio).
  */
-import { ACTIONS, MANUAL_ENTRY, ORIGINS, SYNC_STATUS } from './config.js';
+import { ACTIONS, MANUAL_ENTRY, ORIGINS, SYNC_STATUS, TIME_ZONE } from './config.js';
 import { createLog, getPersonByCode } from './repository.js';
 import { state } from './state.js';
 import { dayKeyOf, secondsBetween } from './utils/format.js';
@@ -232,6 +232,8 @@ export async function registrarAsistencia({ code = '', action, origin = ORIGINS.
     dayKey: dayKeyOf(clientTs),
     deviceId: state.deviceId,
     syncStatus: SYNC_STATUS.SYNCED,
+    // Zona horaria con la que se calculó dayKey (trazabilidad histórica).
+    tz: TIME_ZONE,
   };
 
   const online = deps.isOnline();
