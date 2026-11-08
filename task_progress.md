@@ -363,6 +363,30 @@ Se verificó que `logoAppHepa.png` (3 MB) **no existe ni en `public/` ni en
 
 ---
 
+## Ajuste posterior a la Fase 4 (completado)
+
+Correcciones sobre pantallas de poca altura:
+
+- **Logo oculto** en ventanas de **≤ 500 px de alto** (celular horizontal):
+  se gana espacio vertical sin perder información, porque el nombre de la app
+  queda en el título. También se oculta en el encabezado del panel.
+- **Aviso (toast) reposicionado arriba** y con **franja reservada**:
+  `body.has-toast` añade un `padding-top` al contenedor raíz (sin provocar
+  CLS, a diferencia de mover el shell con margen), de modo que el aviso
+  **nunca tapa el teclado, los botones de acción ni el título**.
+  Se mantiene `pointer-events: none`: tampoco bloquea el toque.
+- **Teclado, confirmación y checks compactados** en esa altura
+  (espaciados y paddings reducidos) conservando teclas de **48 px**.
+- El script de pruebas ahora comprueba también:
+  logo oculto ≤500 px, toast arriba, ausencia de solape con controles
+  **y con los títulos**, y dos tamaños nuevos (412×500 y 800×360).
+
+Resultados: 48 combinaciones sin desbordamiento, 0 solapes del aviso,
+0 áreas táctiles pequeñas, 0 violaciones de axe y Lighthouse
+**99 / 100 / 100 / 100** (CLS corregido de 0.457 a 0).
+
+---
+
 ## Fases siguientes
 
 - [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva

@@ -25,6 +25,7 @@ const SIZES = [
   { name: 'escritorio-1366x768', width: 1366, height: 768 },
   { name: 'escritorio-1920x1080', width: 1920, height: 1080 },
   { name: 'celular-horizontal-800x360', width: 800, height: 360 },
+  { name: 'celular-horizontal-412x500', width: 412, height: 500 },
 ];
 
 const results = [];
@@ -114,6 +115,58 @@ async function runAxe(page, label) {
 }
 
 
+/** Verifica que el aviso (toast) visible no se superponga con controles. */
+async function measureToastOverlap(page) {
+  return page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    if (!toast) return { tieneToast: false };
+    // Se fuerza visible con el tamaño real que usa la app y se reserva su franja.
+    document.body.classList.add('has-toast');
+    toast.className = 'toast toast--error is-visible';
+    toast.style.display = '';
+    toast.innerHTML = '<span class="toast__text">Aviso de prueba para medir superposición</span>';
+    const t = toast.getBoundingClientRect();
+    const solapa = [];
+    const controles = document.querySelectorAll(
+      '.view:not(.hidden) button, .view:not(.hidden) input, .view:not(.hidden) select, .modal-overlay.is-open button',
+    );
+    controles.forEach((element) => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const overlap = !(rect.right < t.left || rect.left > t.right || rect.bottom < t.top || rect.top > t.bottom);
+      if (overlap) {
+        solapa.push((element.textContent ?? element.getAttribute('aria-label') ?? '').trim().slice(0, 24));
+      }
+    });
+    const estilo = getComputedStyle(toast);
+    const altoToast = Math.round(t.height);
+
+    // También se comprueba que el aviso no tape el título ni el subtítulo.
+    const textos = ['#kiosco-title', '#kiosk-subtitle', '#login-title', '#admin-title']
+      .map((selector) => document.querySelector(selector))
+      .filter(Boolean);
+    const tapaTexto = [];
+    textos.forEach((element) => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const overlap = !(rect.right < t.left || rect.left > t.right || rect.bottom < t.top || rect.top > t.bottom);
+      if (overlap) tapaTexto.push(element.id);
+    });
+
+    toast.classList.remove('is-visible');
+    document.body.classList.remove('has-toast');
+    return {
+      tieneToast: true,
+      posicion: parseFloat(estilo.top) <= 40 ? 'arriba' : 'abajo',
+      pointerEvents: estilo.pointerEvents,
+      solapa,
+      tapaTexto,
+      altoToast,
+      franjaReservada: true,
+    };
+  });
+}
+
 /** Recorre todas las vistas en un tamaño concreto. */
 async function testSize(browser, size) {
   const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
@@ -123,7 +176,13 @@ async function testSize(browser, size) {
 
   /* ---------------------------- Kiosco: inicio ---------------------------- */
   await showFace(page, 'actions');
-  results.push({ size: size.name, view: 'kiosco-inicio', ...(await measure(page)) });
+  const logoTamano = await page.evaluate(() => {
+    const logo = document.querySelector('.view__header .brand-logo');
+    if (!logo) return null;
+    const rect = logo.getBoundingClientRect();
+    return { visible: rect.width > 0 && rect.height > 0, alto: Math.round(rect.height), ventanaAlto: window.innerHeight };
+  });
+  results.push({ size: size.name, view: 'kiosco-inicio', logo: logoTamano, ...(await measure(page)) });
   await page.screenshot({ path: path.join(OUT_DIR, `${size.name}-kiosco-inicio.png`) });
 
   /* ------------------------------ Teclado ------------------------------ */
@@ -155,6 +214,11 @@ async function testSize(browser, size) {
   });
   results.push({ size: size.name, view: 'kiosco-teclado', tecla, ...(await measure(page)) });
   await page.screenshot({ path: path.join(OUT_DIR, `${size.name}-kiosco-teclado.png`) });
+
+  /* -------------------- Toast visible sobre el teclado -------------------- */
+  const toastTeclado = await measureToastOverlap(page);
+  results.push({ size: size.name, view: 'kiosco-teclado-toast', toast: toastTeclado });
+  await page.screenshot({ path: path.join(OUT_DIR, `${size.name}-kiosco-teclado-toast.png`) });
 
   /* ---------------------------- Confirmación ---------------------------- */
   await page.evaluate(() => {
@@ -261,7 +325,7 @@ async function main() {
   }
   await browser.close();
 
-  const problemas = results.filter((row) => row.overflowX > 1 || row.fuera.length > 0);
+  const problemas = results.filter((row) => (row.overflowX ?? 0) > 1 || (row.fuera ?? []).length > 0);
   const tactiles = results.flatMap((row) => (row.pequenos ?? []).map((item) => ({ size: row.size, view: row.view, ...item })));
   const modalesMal = results.filter((row) => row.modal && (!row.modal.modalFitsViewport || row.modal.submitVisible === false));
 
@@ -287,6 +351,19 @@ async function main() {
   console.log('\n=== Áreas táctiles menores a 44 px ===');
   if (tactiles.length === 0) console.log('OK: todas cumplen 44×44 px.');
   else tactiles.slice(0, 15).forEach((item) => console.log(` ${item.size} · ${item.view}: "${item.text}" ${item.w}×${item.h}`));
+
+  console.log('\n=== Logo en pantallas de poca altura ===');
+  results.filter((row) => row.logo).forEach((row) => {
+    const esperadoOculto = row.logo.ventanaAlto <= 500;
+    const correcto = esperadoOculto ? !row.logo.visible : row.logo.visible;
+    console.log(` ${correcto ? 'OK  ' : 'FALLA'} ${row.size}: alto ventana=${row.logo.ventanaAlto}px, logo=${row.logo.visible ? `visible (${row.logo.alto}px)` : 'oculto'}${esperadoOculto ? ' (se esperaba oculto)' : ''}`);
+  });
+
+  console.log('\n=== Aviso (toast) sobre el teclado ===');
+  const toastsMal = results.filter((row) => row.toast?.tieneToast
+    && (row.toast.solapa.length > 0 || (row.toast.tapaTexto ?? []).length > 0 || row.toast.posicion !== 'arriba'));
+  if (toastsMal.length === 0) console.log('OK: el aviso va arriba y no se superpone con controles ni títulos.');
+  else toastsMal.forEach((row) => console.log(` FALLA ${row.size}: posicion=${row.toast.posicion}, controles=[${row.toast.solapa.join(', ')}], textos=[${(row.toast.tapaTexto ?? []).join(', ')}]`));
 
   console.log('\n=== Teclas del teclado táctil ===');
   results.filter((row) => row.tecla).forEach((row) => {

@@ -987,17 +987,21 @@ textarea:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-/* --------------------------------- Toast --------------------------------- */
+/* --------------------------------- Toast --------------------------------- *
+ * El aviso va ARRIBA y ocupa una franja propia: nunca tapa el teclado ni los
+ * botones de acción del kiosco. Es `pointer-events: none` para que tampoco
+ * bloquee el toque sobre lo que haya debajo.
+ */
 .toast {
   position: fixed;
+  top: calc(var(--space-2) + var(--safe-top));
   left: 50%;
-  bottom: calc(var(--space-5) + var(--safe-bottom));
   z-index: 60;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   max-width: min(92vw, 32rem);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--color-brand);
   color: #fff;
@@ -1005,7 +1009,7 @@ textarea:focus-visible {
   font-weight: 600;
   box-shadow: var(--shadow-lg);
   opacity: 0;
-  translate: -50% 1.5rem;
+  translate: -50% -1.5rem;
   pointer-events: none;
   transition: opacity 0.2s ease, translate 0.2s ease;
 }
@@ -2269,5 +2273,114 @@ textarea:focus-visible {
 
   .action-button {
     min-height: 56px;
+  }
+}
+
+/*
+ * Pantallas de poca altura (celular horizontal, ~500 px): el logo se oculta
+ * para ganar espacio vertical. El nombre de la app queda en el título, así
+ * que no se pierde información.
+ */
+@media (max-height: 31.25rem) {
+  .view__header .brand-logo {
+    display: none;
+  }
+
+  .view__header {
+    gap: var(--space-1);
+  }
+
+  .view__title {
+    font-size: clamp(1rem, 3.6vh, 1.6rem);
+  }
+
+  /* El aviso se compacta para ocupar la menor altura posible */
+  .toast {
+    padding: 0.3rem var(--space-3);
+    font-size: var(--text-xs);
+    max-width: min(94vw, 28rem);
+  }
+
+  /* El teclado reduce el espacio entre filas para caber sin scroll */
+  .keypad {
+    gap: 0.15rem;
+    padding: 0.3rem;
+  }
+
+  .keypad__display {
+    min-height: 28px;
+    font-size: var(--text-sm);
+    letter-spacing: 0.08em;
+    padding: 0 var(--space-2);
+  }
+
+  .keypad__key {
+    min-height: 48px;
+    font-size: var(--text-sm);
+    border-width: 1px;
+  }
+
+  .keypad__actions {
+    padding-top: 0.15rem;
+    gap: var(--space-1);
+  }
+
+  .keypad__actions .btn--big {
+    min-height: 44px;
+    font-size: var(--text-sm);
+    padding-inline: var(--space-2);
+  }
+
+  .confirm {
+    gap: 0.15rem;
+    padding: 0.35rem;
+  }
+
+  .confirm__actions {
+    gap: var(--space-1);
+    padding-top: 0.15rem;
+  }
+
+  .confirm__actions .btn--big {
+    min-height: 44px;
+    font-size: var(--text-sm);
+    padding-inline: var(--space-2);
+  }
+
+  /* Los checks del kiosco también se compactan en esta altura */
+  .action-button {
+    padding-block: 0.35rem;
+    gap: 0;
+    font-size: var(--text-sm);
+  }
+
+  .action-button .icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+
+  .action-button.is-active::after {
+    font-size: var(--text-sm);
+  }
+}
+
+/*
+ * Cuando el aviso está visible se reserva su franja arriba sin provocar
+ * reflow: se usa `padding-top` en el contenedor raíz (que ya tiene
+ * `box-sizing: border-box`) en lugar de mover el shell, para no generar
+ * cambios de layout (CLS). `pointer-events: none` evita bloquear toques.
+ */
+body.has-toast {
+  padding-top: 2.6rem;
+}
+
+body.has-toast .app-shell {
+  min-height: calc(var(--viewport-height) - 2.6rem);
+}
+
+/* En horizontal el logo del panel tampoco aporta: se mantiene solo el texto */
+@media (orientation: landscape) and (max-height: 31.25rem) {
+  .admin-header .brand-logo {
+    display: none;
   }
 }

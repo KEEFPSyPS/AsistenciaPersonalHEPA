@@ -15,6 +15,11 @@ const TONES = {
 
 let hideTimer = null;
 
+/** Reserva (o libera) la franja del aviso para que nunca tape un control. */
+function setReservedSpace(visible) {
+  document.body.classList.toggle('has-toast', visible);
+}
+
 /**
  * Muestra un toast.
  * @param {string} message
@@ -30,8 +35,12 @@ export function showToast(message, tone = 'success', durationMs = 3200) {
   element.querySelector('.toast__text').textContent = message;
   element.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   element.classList.add('is-visible');
+  setReservedSpace(true);
   clearTimeout(hideTimer);
-  hideTimer = setTimeout(() => element.classList.remove('is-visible'), durationMs);
+  hideTimer = setTimeout(() => {
+    element.classList.remove('is-visible');
+    setReservedSpace(false);
+  }, durationMs);
 }
 
 /** Oculta el toast de inmediato. */
@@ -40,4 +49,5 @@ export function hideToast() {
   if (!element) return;
   clearTimeout(hideTimer);
   element.classList.remove('is-visible');
+  setReservedSpace(false);
 }
