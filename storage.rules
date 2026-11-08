@@ -1,0 +1,16 @@
+rules_version = '2';
+
+/**
+ * Reglas de Cloud Storage.
+ *
+ * La aplicación NO usa Firebase Storage (las fotos del personal llegan en una
+ * fase futura). Todo acceso queda DENEGADO por defecto: si algún día se
+ * habilita, deberá hacerse con reglas explícitas por rol.
+ */
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

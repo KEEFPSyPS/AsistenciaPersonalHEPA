@@ -65,4 +65,12 @@ export default defineConfig({
       },
     }),
   ],
+  test: {
+    // Las pruebas de reglas necesitan el emulador y más tiempo.
+    // `npm run test` ejecuta solo las unitarias; `npm run test:rules` las de reglas.
+    include: ['tests/**/*.test.js'],
+    exclude: ['tests/rules/**', 'node_modules/**', 'dist/**'],
+    testTimeout: 20000,
+    hookTimeout: 60000,
+  },
 });

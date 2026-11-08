@@ -1,0 +1,250 @@
+rules_version = '2';
+
+/**
+ * ============================================================================
+ *  REGLAS DE PRODUCCIÓN — Sistema de Control de Asistencia HEPA
+ * ============================================================================
+ *
+ *  Modelo de mínimo privilegio. Nada se permite sin autenticación y sin rol.
+ *
+ *  Roles (custom claims en el token de Authentication):
+ *    admin      → gestión completa del personal y reportes
+ *    supervisor → lectura de asistencias y permisos, sin escribir ni exportar
+ *    kiosco     → solo crear asistencias y leer personas/índice por `get`
+ *
+ *  Decisiones documentadas:
+ *   - `attendance_logs` es INMUTABLE para todos, incluido admin. Las
+ *     correcciones se registran en `attendance_corrections` (nunca se
+ *     modifica ni se marca el documento original).
+ *   - `incapacidades` es dato de salud: lectura y escritura SOLO admin.
+ *   - NO se exige `active == true` al crear una asistencia: un check hecho
+ *     sin conexión antes de desactivar a la persona debe poder sincronizarse.
+ *   - `get` puntual de `employees/{code}` y de `attendance_logs/{uuid}` se
+ *     permite al kiosco (nunca `list`): son lecturas por id no adivinables.
+ * ============================================================================
+ */
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ------------------------------ Utilidades ------------------------------ */
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /** Rol declarado en los custom claims del token. */
+    function role() {
+      return isSignedIn() ? request.auth.token.get('role', '') : '';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && role() == 'admin';
+    }
+
+    function isSupervisor() {
+      return isSignedIn() && role() == 'supervisor';
+    }
+
+    function isKiosk() {
+      return isSignedIn() && role() == 'kiosco';
+    }
+
+    /** admin o supervisor: personal que lee datos operativos. */
+    function isStaff() {
+      return isAdmin() || isSupervisor();
+    }
+
+    /** Código normalizado: 2-20 caracteres en mayúsculas, números o guiones. */
+    function isValidCode(code) {
+      return code is string
+        && code.size() >= 2
+        && code.size() <= 20
+        && code.matches('^[A-Z0-9][A-Z0-9-]{1,19}$');
+    }
+
+    /** UUID: formato del id de cada registro de asistencia. */
+    function isValidUuid(value) {
+      return value is string
+        && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+    }
+
+    /** Fecha AAAA-MM-DD. */
+    function isDayKey(value) {
+      return value is string
+        && value.size() == 10
+        && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    /** Acción válida del kiosco. */
+    function isValidAction(action) {
+      return action in ['ENTRADA', 'COMIDA_SALIDA', 'COMIDA_REGRESO', 'SALIDA'];
+    }
+
+    /** Origen válido del registro. */
+    function isValidOrigin(origin) {
+      return origin in ['qr', 'manual'];
+    }
+
+    /** Zona horaria IANA (opcional en el registro). */
+    function isValidTimeZone(tz) {
+      return tz is string && tz.size() <= 64 && tz.matches('^[A-Za-z]+/[A-Za-z_+0-9-]+$');
+    }
+
+    /** Cadena de longitud controlada. */
+    function isText(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    /** Sello de tiempo del servidor exacto. */
+    function isServerTimestamp(value) {
+      return value == request.time;
+    }
+
+    /* -------------------------------- Personas -------------------------------- */
+
+    match /employees/{code} {
+      // El kiosco necesita `get` puntual por código (nunca listados).
+      allow get: if isStaff() || isKiosk();
+      allow list: if isStaff();
+      allow create, update: if isAdmin()
+        && isValidCode(code)
+        && request.resource.data.keys().hasOnly(['code', 'name', 'role', 'active', 'photoUrl', 'createdAt'])
+        && request.resource.data.keys().hasAll(['code', 'name', 'role', 'active'])
+        && request.resource.data.code == code
+        && isText(request.resource.data.name, 80)
+        && request.resource.data.name.size() >= 2
+        && isText(request.resource.data.role, 60)
+        && request.resource.data.active is bool
+        && isText(request.resource.data.photoUrl, 500);
+      allow delete: if isAdmin();
+
+      /* Permisos: lectura admin y supervisor; escritura solo admin. */
+      match /permisos/{permitId} {
+        allow read: if isStaff();
+        allow create, update: if isAdmin()
+          && request.resource.data.keys().hasOnly(['motivo', 'fecha', 'createdAt'])
+          && request.resource.data.keys().hasAll(['motivo'])
+          && isText(request.resource.data.motivo, 120)
+          && request.resource.data.motivo.size() >= 3
+          && (!('fecha' in request.resource.data)
+            || request.resource.data.fecha == ''
+            || isDayKey(request.resource.data.fecha));
+        allow delete: if isAdmin();
+      }
+
+      /* Incapacidades: dato de salud. SOLO admin (ni el supervisor las ve). */
+      match /incapacidades/{leaveId} {
+        allow read: if isAdmin();
+        allow create, update: if isAdmin()
+          && request.resource.data.keys().hasOnly(['tipo', 'inicio', 'fin', 'createdAt'])
+          && request.resource.data.keys().hasAll(['inicio', 'fin'])
+          && isText(request.resource.data.tipo, 60)
+          && isDayKey(request.resource.data.inicio)
+          && isDayKey(request.resource.data.fin)
+          && request.resource.data.fin >= request.resource.data.inicio;
+        allow delete: if isAdmin();
+      }
+    }
+
+    /* ----------------------------- Asistencias ----------------------------- */
+
+    match /attendance_logs/{logId} {
+      // Reconciliación offline: los ids son UUID, no adivinables.
+      allow get: if isStaff() || isKiosk();
+      allow list: if isStaff();
+
+      allow create: if (isKiosk() || isAdmin())
+        && isValidUuid(logId)
+        && request.resource.data.keys().hasOnly([
+          'personId', 'personName', 'personRole', 'action', 'origin',
+          'clientTs', 'dayKey', 'deviceId', 'ts', 'syncStatus', 'createdBy', 'tz',
+        ])
+        && request.resource.data.keys().hasAll([
+          'personId', 'personName', 'personRole', 'action', 'origin',
+          'clientTs', 'dayKey', 'deviceId', 'ts',
+        ])
+        // La persona debe existir. No se valida `active`: ver nota superior.
+        && isText(request.resource.data.personId, 20)
+        && exists(/databases/$(database)/documents/employees/$(request.resource.data.personId))
+        && isText(request.resource.data.personName, 80)
+        && request.resource.data.personName.size() >= 2
+        && isText(request.resource.data.personRole, 60)
+        && isValidAction(request.resource.data.action)
+        && isValidOrigin(request.resource.data.origin)
+        && isServerTimestamp(request.resource.data.ts)
+        && request.resource.data.clientTs is number
+        && request.resource.data.clientTs > 0
+        // Reloj del dispositivo: hasta 5 min adelante y 30 días atrás.
+        && request.resource.data.clientTs <= request.time.toMillis() + 300000
+        && request.resource.data.clientTs >= request.time.toMillis() - 2592000000
+        && isDayKey(request.resource.data.dayKey)
+        && isText(request.resource.data.deviceId, 64)
+        && request.resource.data.deviceId.size() >= 3
+        && (!('syncStatus' in request.resource.data)
+          || request.resource.data.syncStatus in ['synced', 'pending'])
+        && (!('createdBy' in request.resource.data)
+          || isText(request.resource.data.createdBy, 32))
+        && (!('tz' in request.resource.data) || isValidTimeZone(request.resource.data.tz));
+
+      // INMUTABLE: nadie edita ni borra asistencias.
+      allow update, delete: if false;
+    }
+
+    /* ------------------------ Anulaciones de asistencia ------------------------ */
+
+    match /attendance_corrections/{correctionId} {
+      allow read: if isStaff();
+      allow create: if isAdmin()
+        && isValidUuid(correctionId)
+        && request.resource.data.keys().hasOnly(['logId', 'motivo', 'by', 'ts'])
+        && request.resource.data.keys().hasAll(['logId', 'motivo', 'by', 'ts'])
+        && isValidUuid(request.resource.data.logId)
+        && exists(/databases/$(database)/documents/attendance_logs/$(request.resource.data.logId))
+        && isText(request.resource.data.motivo, 200)
+        && request.resource.data.motivo.size() >= 5
+        && request.resource.data.by == request.auth.uid
+        && isServerTimestamp(request.resource.data.ts);
+      allow update, delete: if false;
+    }
+
+    /* -------------------------------- Auditoría -------------------------------- */
+
+    match /audit_log/{entryId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && isValidUuid(entryId)
+        && request.resource.data.keys().hasOnly([
+          'actorUid', 'actorEmail', 'action', 'targetPath', 'changedFields', 'ts',
+        ])
+        && request.resource.data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'ts'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorEmail == request.auth.token.email
+        && isServerTimestamp(request.resource.data.ts)
+        && isText(request.resource.data.action, 64)
+        && isText(request.resource.data.targetPath, 300)
+        && request.resource.data.changedFields is list
+        && request.resource.data.changedFields.size() <= 20;
+      // El kiosco no escribe auditoría y el historial es inmutable.
+      allow update, delete: if false;
+    }
+
+    /* ---------------------------- Índice del kiosco ---------------------------- */
+
+    match /settings/{docId} {
+      allow get, list: if docId == 'kiosk_index' && (isStaff() || isKiosk());
+      allow create, update: if isAdmin()
+        && docId == 'kiosk_index'
+        && request.resource.data.keys().hasOnly(['updatedAt', 'people'])
+        && request.resource.data.people is list
+        && request.resource.data.people.size() <= 5000;
+      allow delete: if isAdmin() && docId == 'kiosk_index';
+    }
+
+    /* --------------------------- Cualquier otra ruta --------------------------- */
+    // Falla cerrado: nada fuera de lo anterior es accesible.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
