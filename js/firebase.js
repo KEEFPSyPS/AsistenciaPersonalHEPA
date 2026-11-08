@@ -14,99 +14,45 @@
  * La configuración se toma de variables `VITE_FIREBASE_*`. Es pública por
  * diseño; la seguridad real vive en las reglas de Firestore y en App Check.
  */
-import { FIREBASE_PROJECT_ID } from './config.js';
-
-const env = import.meta.env ?? {};
-
-/** Indica si la app usa los emuladores locales. */
-export const USE_EMULATORS = String(env.VITE_USE_EMULATORS ?? 'false') === 'true';
-
 /**
- * Proyecto de los emuladores locales.
+ * Inicialización del SDK de Firebase (dos instancias independientes).
  *
- * Se define aquí (y no en `config.js`) para que un build de producción NO
- * contenga esta cadena: así `scripts/build.mjs` y `scripts/guard-deploy.mjs`
- * pueden detectar restos del modo de pruebas en el artefacto.
- * El prefijo `demo-` hace que Firebase trate el proyecto como no productivo.
+ * IMPORTANTE: este módulo importa el SDK de Firestore, así que NO debe
+ * importarse de forma estática desde `main.js`. La configuración y su
+ * validación viven en `config.js` (sin SDK) para que el primer render del
+ * kiosco no espere a descargar ~440 KB.
  */
-const EMULATOR_PROJECT_ID = USE_EMULATORS ? ['demo', 'hepa'].join('-') : null;
-
-/**
- * Proyecto que la app espera para el modo en que fue construida:
- *   build de producción → solo `asistenciabecarioshepa`
- *   build con emuladores → solo el proyecto demo
- */
-export const EXPECTED_PROJECT_ID = USE_EMULATORS ? EMULATOR_PROJECT_ID : FIREBASE_PROJECT_ID;
-
-/**
- * Configuración de Firebase.
- *
- * En modo emulador el `projectId` es el del proyecto demo y no se necesitan
- * credenciales reales. En producción se toman de `VITE_FIREBASE_*`.
- */
-export const firebaseConfig = USE_EMULATORS
-  ? {
-    apiKey: 'demo-api-key',
-    authDomain: `${EMULATOR_PROJECT_ID}.firebaseapp.com`,
-    projectId: EMULATOR_PROJECT_ID,
-    storageBucket: `${EMULATOR_PROJECT_ID}.appspot.com`,
-    messagingSenderId: '000000000000',
-    appId: '1:000000000000:web:0000000000000000000000',
-  }
-  : {
-    apiKey: env.VITE_FIREBASE_API_KEY ?? '',
-    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN ?? '',
-    projectId: env.VITE_FIREBASE_PROJECT_ID ?? '',
-    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET ?? '',
-    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? '',
-    appId: env.VITE_FIREBASE_APP_ID ?? '',
-  };
-
-/** Clave de sitio de reCAPTCHA (App Check). Vacía = App Check desactivado. */
-export const RECAPTCHA_SITE_KEY = env.VITE_RECAPTCHA_SITE_KEY ?? '';
-
-/** Modo de App Check: `monitor` (solo registra) o `enforce` (bloquea). */
-export const APP_CHECK_MODE = String(env.VITE_APP_CHECK_MODE ?? 'monitor') === 'enforce'
-  ? 'enforce'
-  : 'monitor';
-
-/** Nombres de las dos instancias. */
-export const APP_NAMES = Object.freeze({ KIOSK: 'kiosk', ADMIN: 'admin' });
-
-/**
- * Valida la configuración antes de inicializar nada.
- *
- * Comprueba que el `projectId` corresponda al modo de la build: un build de
- * producción NUNCA debe conectar con los emuladores y uno de emulador NUNCA
- * debe apuntar al proyecto real.
- * @returns {{ok: boolean, problems: string[]}}
- */
-export function validateConfig() {
-  const problems = [];
-  const configured = firebaseConfig.projectId;
-
-  if (!configured) {
-    problems.push(USE_EMULATORS
-      ? 'Falta el projectId de los emuladores en este build.'
-      : 'Falta VITE_FIREBASE_PROJECT_ID en el archivo .env.local.');
-  } else if (configured !== EXPECTED_PROJECT_ID) {
-    problems.push(
-      USE_EMULATORS
-        ? `Este build es de emuladores y debe usar su propio proyecto demo, pero está configurado con "${configured}".`
-        : `Este build es de producción y debe usar "${FIREBASE_PROJECT_ID}", pero está configurado con "${configured}".`,
-    );
-  }
-
-  if (!USE_EMULATORS) {
-    if (!firebaseConfig.apiKey) problems.push('Falta VITE_FIREBASE_API_KEY en el archivo .env.local.');
-    if (!firebaseConfig.appId) problems.push('Falta VITE_FIREBASE_APP_ID en el archivo .env.local.');
-  }
-
-  return { ok: problems.length === 0, problems };
-}
+import {
+  APP_NAMES,
+  APP_CHECK_MODE,
+  EXPECTED_PROJECT_ID,
+  PROD_FIREBASE_CONFIG,
+  USE_EMULATORS,
+  RECAPTCHA_SITE_KEY,
+} from './config.js';
 
 /** Host de los emuladores. */
 const EMULATOR_HOST = '127.0.0.1';
+
+/**
+ * Configuración efectiva de Firebase según el modo de la build.
+ *
+ * `__USE_EMULATORS__` y `__EMULATOR_PROJECT__` son constantes de build, así que
+ * el minificador elimina la rama no usada: el bundle de producción NO contiene
+ * el projectId ni las credenciales del modo de pruebas.
+ */
+export const firebaseConfig = __USE_EMULATORS__
+  ? {
+    apiKey: 'demo-api-key',
+    authDomain: `${__EMULATOR_PROJECT__}.firebaseapp.com`,
+    projectId: __EMULATOR_PROJECT__,
+    storageBucket: `${__EMULATOR_PROJECT__}.appspot.com`,
+    messagingSenderId: '000000000000',
+    appId: '1:000000000000:web:0000000000000000000000',
+  }
+  : PROD_FIREBASE_CONFIG;
+
+export { EXPECTED_PROJECT_ID, USE_EMULATORS };
 
 let kioskServices = null;
 let adminServices = null;

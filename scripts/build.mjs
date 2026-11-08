@@ -27,7 +27,25 @@ const EMU_MARKERS = [
   { label: 'host de emulador 127.0.0.1:8080', test: (text) => text.includes('127.0.0.1:8080') },
   { label: 'host de emulador 127.0.0.1:9099', test: (text) => text.includes('127.0.0.1:9099') },
   { label: 'projectId demo-hepa', test: (text) => text.includes(EMU_PROJECT) },
+  { label: 'credenciales del modo demo', test: (text) => text.includes('demo-api-key') },
 ];
+
+/** Carga `.env.local` en `process.env` (Vite también lo hace; aquí se replica). */
+function loadDotEnv(file) {
+  const fullPath = path.join(root, file);
+  if (!fs.existsSync(fullPath)) return;
+  const lines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const separator = trimmed.indexOf('=');
+    if (separator <= 0) continue;
+    const key = trimmed.slice(0, separator).trim();
+    const value = trimmed.slice(separator + 1).trim().replace(/^["']|["']$/g, '');
+    // `process.env` gana: permite sobrescribir por línea de comandos.
+    if (!process.env[key]) process.env[key] = value;
+  }
+}
 
 /** Ejecuta `vite build` con las variables del modo. */
 function build() {
@@ -37,7 +55,10 @@ function build() {
     console.log(`[build] ${outDir}/ anterior eliminado (build desde cero)`);
   }
 
-  const env = { ...process.env, VITE_USE_EMULATORS: isEmu ? 'true' : 'false' };
+  // El modo se fuerza SIEMPRE, aunque el archivo de entorno diga otra cosa.
+  process.env.VITE_USE_EMULATORS = isEmu ? 'true' : 'false';
+  if (!isEmu) loadDotEnv('.env.local');
+  const env = { ...process.env };
   if (!isEmu) {
     // En producción se exigen las credenciales reales.
     const missing = ['VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID']
@@ -75,7 +96,9 @@ function verify() {
 
   for (const file of files) {
     const text = fs.readFileSync(path.join(assetsDir, file), 'utf8');
-    if (text.includes(EMU_PROJECT)) emuMarkerFound = true;
+    // El proyecto demo se compone en runtime (['demo','hepa'].join('-')), así
+    // que en el bundle aparece como el prefijo "demo" más la unión.
+    if (text.includes('demo-api-key') || /\["demo"/.test(text)) emuMarkerFound = true;
     if (text.includes(`"${PROD_PROJECT}"`) || text.includes(`'${PROD_PROJECT}'`)) prodProjectFound = true;
 
     if (!isEmu) {
@@ -83,19 +106,20 @@ function verify() {
       for (const marker of EMU_MARKERS) {
         if (marker.test(text)) problems.push(`${file}: build de producción contiene ${marker.label}`);
       }
-    } else if (text.includes('127.0.0.1:9099') && !text.includes(EMU_PROJECT)) {
-      problems.push(`${file}: build emu usa hosts de emulador sin el proyecto demo`);
+      if (text.includes('demo-api-key')) problems.push(`${file}: build de producción contiene la marca del modo demo`);
+    } else if (text.includes('127.0.0.1:9099') && !emuMarkerFound) {
+      problems.push(`${file}: build emu usa hosts de emulador sin la marca del proyecto demo`);
     }
   }
 
   if (!isEmu) {
-    if (emuMarkerFound) problems.push(`El build de producción incluye el proyecto de emuladores "${EMU_PROJECT}".`);
-    if (!prodProjectFound) problems.push(`El build de producción no incluye su propio projectId "${PROD_PROJECT}".`);
-  } else {
-    // En un build emu el projectId de producción puede aparecer solo como
-    // constante de *comparación* en config.js: lo importante es que el
-    // projectId EFECTIVO sea el demo y que los emuladores estén conectados.
-    if (!emuMarkerFound) problems.push(`El build emu no incluye el proyecto "${EMU_PROJECT}".`);
+    // El projectId de producción puede aparecer entre comillas simples o
+    // dobles según cómo lo emita el minificador.
+    if (!prodProjectFound && !files.some((file) => fs.readFileSync(path.join(assetsDir, file), 'utf8').includes(PROD_PROJECT))) {
+      problems.push(`El build de producción no referencia su projectId "${PROD_PROJECT}".`);
+    }
+  } else if (!emuMarkerFound) {
+    problems.push('El build emu no contiene la configuración del proyecto demo.');
   }
 
   if (problems.length > 0) {

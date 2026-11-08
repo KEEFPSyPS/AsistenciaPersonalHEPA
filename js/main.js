@@ -7,29 +7,44 @@
  *     permisos e incapacidades).
  *  4. Delega los clics del panel de administración.
  */
-import { ACTIONS, ROLES, STORAGE_KEYS } from './config.js';
-import {
-  configureDevice,
-  getAdminUser,
-  hasAdminSession,
-  initAdminSession,
-  initAuth,
-  isAdmin,
-  isSupervisor,
-  logoutAdmin,
-  onSessionChange,
-} from './auth.js';
-import { onConnectivityChange, validateConfig, isOnline } from './firebase.js';
-import {
-  cancelLog,
-  readKioskIndex,
-  subscribeCorrections,
-  subscribeLeaves,
-  subscribeLogs,
-  subscribePermits,
-  subscribePeople,
-  writeAudit,
-} from './repository.js';
+import { ACTIONS, ROLES, STORAGE_KEYS, validateConfig } from './config.js';
+/*
+ * El SDK de Firebase (Auth + Firestore, ~700 KB) se carga de forma DIFERIDA.
+ *
+ * El kiosco sin configurar solo necesita pintar la pantalla; descargar el SDK
+ * en ese momento duplicaba el LCP (de ~1.7 s a ~6 s en red simulada). Estos
+ * módulos se importan con `await import()` después del primer render, en
+ * `initFirebaseModules()`.
+ */
+let authModule = null;
+let repoModule = null;
+let fbModule = null;
+
+/**
+ * Promesa de carga del SDK, resuelta una sola vez.
+ *
+ * El kiosco pinta la interfaz sin esperarla y las funciones que necesitan el
+ * SDK hacen `await sdkReady` (nunca `await` en el arranque: eso retrasaba el
+ * primer render ~4 s en CPU simulada 4× más lenta).
+ */
+let sdkReady = null;
+
+/** Carga perezosa de los módulos que dependen del SDK de Firebase. */
+function loadFirebaseModules() {
+  if (!sdkReady) {
+    sdkReady = Promise.all([
+      import('./auth.js'),
+      import('./repository.js'),
+      import('./firebase.js'),
+    ]).then(([auth, repo, fb]) => {
+      authModule = auth;
+      repoModule = repo;
+      fbModule = fb;
+      return { auth, repo, fb };
+    });
+  }
+  return sdkReady;
+}
 import { clearSubscriptions, state, trackSubscription } from './state.js';
 import { injectSprite } from './ui/icons.js';
 import { initModals } from './ui/modals.js';
@@ -106,6 +121,13 @@ function toggleTheme() {
 
 /* ------------------------------ Suscripciones ------------------------------ */
 
+/**
+ * Referencias a los módulos con SDK, resueltas en `init()`.
+ * Se declaran aquí para que todas las funciones del archivo las usen.
+ */
+let repo = null;
+let authApi = null;
+
 let permitsUnsubscribers = [];
 
 /** Vuelve a suscribir permisos e incapacidades de cada persona conocida. */
@@ -113,9 +135,9 @@ async function refreshPermitsSubscriptions() {
   permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
   permitsUnsubscribers = [];
   // El supervisor no puede leer incapacidades: solo se suscriben como admin.
-  const canSeeLeaves = isAdmin();
+  const canSeeLeaves = authApi.isAdmin();
   for (const person of state.people) {
-    permitsUnsubscribers.push(await subscribePermits(person.id, (items) => {
+    permitsUnsubscribers.push(await repo.subscribePermits(person.id, (items) => {
       state.permitsByPerson.set(person.id, items);
       renderRecords();
       renderLogs();
@@ -131,7 +153,7 @@ async function refreshPermitsSubscriptions() {
 }
 
 function subscribeAll() {
-  const peoplePromise = subscribePeople(
+  const peoplePromise = repo.subscribePeople(
     (people) => {
       state.people = people;
       renderPeople();
@@ -144,7 +166,7 @@ function subscribeAll() {
   peoplePromise.then((unsubscribe) => trackSubscription(unsubscribe));
 
   // Anulaciones: alimentan el tachado de registros en el listado.
-  const correctionsPromise = subscribeCorrections(
+  const correctionsPromise = repo.subscribeCorrections(
     (corrections) => {
       state.corrections = new Map(corrections.map((item) => [item.logId, item]));
       renderLogs();
@@ -153,7 +175,7 @@ function subscribeAll() {
   );
   correctionsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
 
-  const logsPromise = subscribeLogs(
+  const logsPromise = repo.subscribeLogs(
     (logs) => {
       state.logs = logs;
       renderLogs();
@@ -207,9 +229,9 @@ async function cancelLogWithReason(logId) {
     return;
   }
   try {
-    await cancelLog(logId, motivo, actor);
+    await repo.cancelLog(logId, motivo, actor);
     // Se deja constancia en la auditoría (solo nombres de campos).
-    await writeAudit(
+    await repo.writeAudit(
       { action: 'attendance.cancel', targetPath: `attendance_logs/${logId}`, changedFields: ['cancelado'] },
       actor,
     ).catch(() => {});
@@ -253,7 +275,7 @@ async function promptReason() {
 
 /** Datos del usuario que realiza la acción (para auditoría y correcciones). */
 function getAdminActor() {
-  const user = getAdminUser();
+  const user = authApi.getAdminUser();
   if (!user) return null;
   return { uid: user.uid, email: user.email ?? '' };
 }
@@ -276,7 +298,7 @@ function initAdminPanel() {
         clearLocalIndex();
         stopSyncLoop();
         // Termina Firestore de admin y limpia datos locales de administración.
-        await logoutAdmin();
+        await authApi.logoutAdmin();
         showView(VIEWS.KIOSCO);
         showToast('Sesión cerrada', 'info');
         break;
@@ -306,7 +328,7 @@ function initAdminPanel() {
         break;
       case 'delete-log':
         // Los registros son inmutables: se anulan con motivo (solo admin).
-        if (!isAdmin()) {
+        if (!authApi.isAdmin()) {
           showToast('Solo un administrador puede anular registros.', 'error');
           break;
         }
@@ -358,12 +380,20 @@ async function bootstrap() {
   renderFilterChips();
 
   // Verificación temprana: si el proyecto de Firebase no es el esperado, se
-  // detiene todo antes de tocar datos.
+  // detiene todo antes de tocar datos. `validateConfig` es pura (sin SDK), así
+  // que el primer render no espera a descargar Firebase.
   const config = validateConfig();
   if (!config.ok) {
     showConfigError(config.problems);
     return;
   }
+
+  // A partir de aquí sí se necesita el SDK (Auth + Firestore). La descarga
+  // arranca ya y, como el HTML ya está pintado, el `await` solo espera la
+  // parte que necesita el SDK (sin retrasar el primer render del kiosco).
+  const { auth: authModuleRef, repo: repoModuleRef } = await loadFirebaseModules();
+  authApi = authModuleRef;
+  repo = repoModuleRef;
 
   initLogin({
     onSuccess: () => showView(VIEWS.ADMIN),
@@ -423,17 +453,22 @@ async function bootstrap() {
     }
     // La administración carga su SDK solo al abrir la pantalla de acceso.
     if (view === VIEWS.LOGIN || view === VIEWS.ADMIN) {
-      void initAdminSession();
+      void authApi.initAdminSession();
     }
   });
 
   /* ------------------- Conexión, cola e índice ------------------- */
-  onConnectivityChange(() => {
+  // El detector de conexión vive en el módulo con SDK: se registra en cuanto
+  // termina de cargar, sin retrasar el primer render.
+  void loadFirebaseModules().then(({ fb }) => {
+    fb.onConnectivityChange(() => {
+      renderConnectionStatus();
+      if (fb.isOnline()) {
+        void syncNow();
+        void refreshKioskIndex();
+      }
+    });
     renderConnectionStatus();
-    if (isOnline()) {
-      void syncNow();
-      void refreshKioskIndex();
-    }
   });
 
   onQueueChange(() => {
@@ -443,7 +478,7 @@ async function bootstrap() {
 
   startSyncLoop();
 
-  onSessionChange((session) => {
+  authApi.onSessionChange((session) => {
     renderAdminUser(session.adminUser);
     // La interfaz se adapta al rol: el supervisor no ve exportaciones ni
     // registros de personal; sin sesión de staff no hay panel.
@@ -462,7 +497,7 @@ async function bootstrap() {
   });
 
   try {
-    await initAuth();
+    await authApi.initAuth();
   } catch {
     // El kiosco debe seguir operando aunque falle la autenticación.
     showToast('No se pudo conectar con Firebase. Revisa tu conexión.', 'error');
@@ -485,9 +520,10 @@ async function bootstrap() {
  * Sin red se conserva el índice que ya estuviera guardado.
  */
 async function refreshKioskIndex() {
-  if (!isOnline()) return;
+  const { fb } = await loadFirebaseModules();
+  if (!fb.isOnline()) return;
   try {
-    const index = await readKioskIndex();
+    const index = await repo.readKioskIndex();
     if (index && Array.isArray(index.people)) {
       writeLocalIndex({ updatedAt: index.updatedAt ?? Date.now(), people: index.people });
     }

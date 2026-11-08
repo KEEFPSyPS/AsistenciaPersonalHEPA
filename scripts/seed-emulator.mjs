@@ -14,7 +14,6 @@ const EMULATOR_PROJECT_ID = 'demo-hepa';
  *   FIRESTORE_EMULATOR_HOST   host del emulador (por defecto 127.0.0.1:8080)
  */
 import { initializeApp } from 'firebase/app';
-import { connectFirestoreEmulator, getFirestore, doc, setDoc, Timestamp } from 'firebase/firestore';
 
 const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080';
 const [host, portText] = EMULATOR_HOST.split(':');
@@ -77,19 +76,21 @@ function dayKeyOf(date) {
 async function seed() {
   await assertEmulatorRunning();
 
-  const app = initializeApp({
-    // Proyecto `demo-` (no productivo): el emulador lo reconoce y nunca
-    // apunta al proyecto real.
-    projectId: EMULATOR_PROJECT_ID,
-    apiKey: 'demo-api-key',
-    appId: '1:000000000000:web:0000000000000000000000',
-  });
-  const db = getFirestore(app);
-  connectFirestoreEmulator(db, host, port);
+  // Se usa el ADMIN SDK porque las reglas de producción solo permiten crear
+  // asistencias a usuarios autenticados: los datos de prueba del emulador se
+  // siembran con privilegios administrativos (igual que un `firebase emulators:import`).
+  const { initializeApp: initAdminApp } = await import('firebase-admin/app');
+  const { getFirestore: getAdminFirestore, Timestamp } = await import('firebase-admin/firestore');
+
+  process.env.FIRESTORE_EMULATOR_HOST = `${host}:${port}`;
+  process.env.GCLOUD_PROJECT = EMULATOR_PROJECT_ID;
+
+  const app = initAdminApp({ projectId: EMULATOR_PROJECT_ID }, 'seed');
+  const db = getAdminFirestore(app);
 
   /* ------------------------------- Personas ------------------------------- */
   for (const person of PEOPLE) {
-    await setDoc(doc(db, 'employees', person.code), {
+    await db.doc(`employees/${person.code}`).set({
       code: person.code,
       name: person.name,
       role: person.role,
@@ -100,12 +101,12 @@ async function seed() {
   }
 
   /* ---------------------- Permisos e incapacidades ---------------------- */
-  await setDoc(doc(db, 'employees', 'HEPA-102', 'permisos', 'permiso-demo-1'), {
+  await db.doc('employees/HEPA-102/permisos/permiso-demo-1').set({
     motivo: 'Cita médica',
     fecha: dayKeyOf(at(60 * 24)),
     createdAt: Timestamp.fromDate(at(60 * 26)),
   });
-  await setDoc(doc(db, 'employees', 'HEPA-104', 'incapacidades', 'incapacidad-demo-1'), {
+  await db.doc('employees/HEPA-104/incapacidades/incapacidad-demo-1').set({
     tipo: 'Enfermedad',
     inicio: dayKeyOf(at(60 * 24 * 3)),
     fin: dayKeyOf(at(60 * 24)),
@@ -114,7 +115,7 @@ async function seed() {
 
   /* ------------------------- Índice del kiosco ------------------------- */
   // Permite validar códigos sin conexión. Solo datos mínimos.
-  await setDoc(doc(db, 'settings', 'kiosk_index'), {
+  await db.doc('settings/kiosk_index').set({
     updatedAt: Timestamp.fromDate(at(1)),
     people: PEOPLE.map((person) => ({
       code: person.code,
@@ -138,7 +139,7 @@ async function seed() {
     index += 1;
     const person = PEOPLE.find((item) => item.code === log.person);
     const when = at(log.minutesAgo);
-    await setDoc(doc(db, 'attendance_logs', `log-demo-${index}`), {
+    await db.doc(`attendance_logs/log-demo-${index}`).set({
       personId: person.code,
       personName: person.name,
       personRole: person.role,

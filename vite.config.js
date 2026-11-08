@@ -2,6 +2,14 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 /**
+ * Modo de la build: `true` solo cuando el script de build lo pide (emuladores).
+ * Se inyecta como constante para que Vite ELIMINE por tree-shaking la rama de
+ * código que no corresponde. Sin esto, un build de producción seguía
+ * conteniendo las credenciales y el projectId del modo de pruebas.
+ */
+const useEmulators = process.env.VITE_USE_EMULATORS === 'true';
+
+/**
  * Configuración de Vite para el Sistema de Control de Asistencia HEPA.
  *
  * - Todo el SDK y las librerías se empaquetan localmente (sin CDN).
@@ -16,6 +24,16 @@ import { VitePWA } from 'vite-plugin-pwa';
  */
 export default defineConfig({
   base: './',
+  /*
+   * `__USE_EMULATORS__` se reemplaza por `true`/`false` en tiempo de build.
+   * Así el minificador elimina la rama no usada y un build de producción no
+   * contiene ni las credenciales ni el projectId del modo de pruebas.
+   */
+  define: {
+    __USE_EMULATORS__: JSON.stringify(useEmulators),
+    // En producción queda como cadena vacía: el minificador elimina la rama.
+    __EMULATOR_PROJECT__: JSON.stringify(useEmulators ? 'demo-hepa' : ''),
+  },
   server: {
     port: 5173,
     open: true,
