@@ -16,6 +16,8 @@ import { MESSAGES, ROLES } from './config.js';
 let kioskUser = null;
 let adminUser = null;
 let adminRole = null;
+/** Evita registrar dos veces el listener de administración. */
+let adminListening = false;
 const listeners = new Set();
 
 /** Traduce los errores de Authentication a mensajes claros en español. */
@@ -103,13 +105,15 @@ export function onSessionChange(listener) {
 }
 
 /**
- * Inicia las dos sesiones: escucha la del kiosco y la de administración.
- * La sesión del kiosco se restaura sola si existe (persistencia local).
+ * Inicia la sesión del KIOSCO al arrancar.
+ *
+ * La sesión de administración NO se inicializa aquí: se crea al abrir la
+ * pantalla de acceso (ver `initAdminSession`). Así el arranque del kiosco no
+ * descarga el SDK de administración.
  */
 export async function initAuth() {
-  const [{ auth: kioskAuth }, { auth: adminAuth }, authModule] = await Promise.all([
+  const [{ auth: kioskAuth }, authModule] = await Promise.all([
     getKioskFirebase(),
-    getAdminFirebase(),
     import('firebase/auth'),
   ]);
 
@@ -117,7 +121,19 @@ export async function initAuth() {
     kioskUser = user;
     notify();
   });
+}
 
+/**
+ * Inicia la escucha de la sesión de administración.
+ * Se llama solo cuando el usuario abre la pantalla de acceso.
+ */
+export async function initAdminSession() {
+  if (adminListening) return;
+  adminListening = true;
+  const [{ auth: adminAuth }, authModule] = await Promise.all([
+    getAdminFirebase(),
+    import('firebase/auth'),
+  ]);
   authModule.onAuthStateChanged(adminAuth, async (user) => {
     adminUser = user;
     adminRole = user ? await readRole(user) : null;

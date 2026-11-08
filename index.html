@@ -146,10 +146,48 @@
       <header class="view__header">
         <img class="brand-logo brand-logo--sm" src="img/Logo_HEPA.webp" width="88" height="88" alt="Refaccionarias HEPA" decoding="async">
         <h1 id="login-title" class="view__title">Acceso administrador</h1>
-        <p class="view__subtitle">Ingresa con tu correo y contraseña corporativos</p>
+        <p class="view__subtitle">Configura este dispositivo o entra como administrador</p>
       </header>
 
-      <form id="login-form" class="card form" novalidate>
+      <!-- 1) Configurar el dispositivo (cuenta de kiosco, una sola vez) -->
+      <form id="device-form" class="card form" novalidate>
+        <h2 class="form__title">Configurar este dispositivo</h2>
+        <p class="field__help">
+          Inicia sesión con la cuenta de kiosco de esta tablet. Solo hace falta una vez y
+          con internet; después la sesión queda guardada y funciona sin conexión.
+          La contraseña no se guarda en el dispositivo.
+        </p>
+        <div class="field">
+          <label class="field__label" for="device-email">Correo de la cuenta del dispositivo</label>
+          <input id="device-email" class="field__input" name="email" type="email" autocomplete="username"
+                 required inputmode="email" spellcheck="false" placeholder="kiosco-tablet1@hepa.mx"
+                 aria-describedby="device-error">
+        </div>
+        <div class="field">
+          <label class="field__label" for="device-password">Contraseña del dispositivo</label>
+          <input id="device-password" class="field__input" name="password" type="password"
+                 autocomplete="current-password" required minlength="8" placeholder="Contraseña"
+                 aria-describedby="device-error">
+        </div>
+        <p id="device-error" class="field__error" role="alert" hidden></p>
+        <button class="btn btn--primary btn--block" type="submit" id="device-submit">Configurar dispositivo</button>
+      </form>
+
+      <!-- Dispositivo ya configurado: datos y opción de desvincular -->
+      <div id="device-configured" class="card form" hidden>
+        <h2 class="form__title">Dispositivo configurado</h2>
+        <p class="field__help">
+          Este dispositivo ya tiene su cuenta de kiosco. Puedes entrar como administrador
+          abajo, o desvincular el dispositivo si vas a retirarlo.
+        </p>
+        <button class="btn btn--ghost btn--block" type="button" data-action="unconfigure-device">
+          Desvincular este dispositivo
+        </button>
+      </div>
+
+      <!-- 2) Acceso administrador -->
+      <form id="login-form" class="card form" novalidate hidden>
+        <h2 class="form__title">Acceso administrador</h2>
         <div class="field">
           <label class="field__label" for="login-email">Correo electrónico</label>
           <input id="login-email" class="field__input" name="email" type="email" autocomplete="username"

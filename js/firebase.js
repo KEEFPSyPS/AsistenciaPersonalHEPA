@@ -95,6 +95,13 @@ async function ensureAppCheck(app) {
 
 /**
  * Servicios de la app "kiosk" (caché persistente, sesión del dispositivo).
+ *
+ * Se usa `initializeAuth` con las dependencias mínimas (persistencia local e
+ * IndexedDB) para que el SDK NO cargue el iframe de autenticación de Google
+ * (`apis.google.com` + `__/auth/iframe.js`, ~134 KB) en el arranque del
+ * kiosco: solo se usa correo y contraseña. Eso mejora el LCP de la tablet y
+ * elimina una dependencia externa de la CSP.
+ *
  * @returns {Promise<{app: object, auth: object, db: object}>}
  */
 export function getKioskFirebase() {
@@ -108,7 +115,23 @@ export function getKioskFirebase() {
       const app = appModule.getApps().some((item) => item.name === APP_NAMES.KIOSK)
         ? appModule.getApp(APP_NAMES.KIOSK)
         : appModule.initializeApp(firebaseConfig, APP_NAMES.KIOSK);
-      const auth = authModule.getAuth(app);
+
+      let auth;
+      if (USE_EMULATORS) {
+        // Con emuladores se usa getAuth (el iframe no se descarga en local).
+        auth = authModule.getAuth(app);
+        authModule.connectAuthEmulator(auth, `http://${EMULATOR_HOST}:9099`, { disableWarnings: true });
+      } else {
+        try {
+          auth = authModule.initializeAuth(app, {
+            persistence: authModule.browserLocalPersistence,
+          });
+        } catch {
+          // Ya inicializada (recarga de módulo): se reutiliza la instancia.
+          auth = authModule.getAuth(app);
+        }
+      }
+
       // Caché persistente: el kiosco sigue registrando sin conexión.
       const db = firestoreModule.initializeFirestore(app, {
         localCache: firestoreModule.persistentLocalCache({
@@ -116,7 +139,6 @@ export function getKioskFirebase() {
         }),
       });
       if (USE_EMULATORS) {
-        authModule.connectAuthEmulator(auth, `http://${EMULATOR_HOST}:9099`, { disableWarnings: true });
         firestoreModule.connectFirestoreEmulator(db, EMULATOR_HOST, 8080);
       }
       await ensureAppCheck(app);
@@ -128,6 +150,11 @@ export function getKioskFirebase() {
 
 /**
  * Servicios de la app "admin" (caché en memoria, sesión independiente).
+ *
+ * No se inicializa al arrancar: se crea la primera vez que se abre la pantalla
+ * de acceso. Así el kiosco no descarga ni evalúa el SDK de administración y el
+ * arranque de la tablet es más rápido (menos LCP y menos memoria).
+ *
  * @returns {Promise<{app: object, auth: object, db: object}>}
  */
 export function getAdminFirebase() {

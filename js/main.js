@@ -12,6 +12,7 @@ import {
   configureDevice,
   getAdminUser,
   hasAdminSession,
+  initAdminSession,
   initAuth,
   isAdmin,
   isSupervisor,
@@ -37,7 +38,7 @@ import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
 import { byId, setHidden, setText } from './utils/dom.js';
 import { initKiosco, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
-import { initLogin, renderAdminUser } from './views/login.js';
+import { initLogin, renderAdminUser, renderLoginState } from './views/login.js';
 import {
   applyFilters,
   clearFilters,
@@ -367,6 +368,7 @@ async function bootstrap() {
   initLogin({
     onSuccess: () => showView(VIEWS.ADMIN),
     onCancel: () => showView(VIEWS.KIOSCO),
+    onDeviceConfigured: () => renderConnectionStatus(),
   });
 
   /* ------------------------------ PWA ------------------------------ */
@@ -419,6 +421,10 @@ async function bootstrap() {
       renderRecords();
       renderQueue();
     }
+    // La administración carga su SDK solo al abrir la pantalla de acceso.
+    if (view === VIEWS.LOGIN || view === VIEWS.ADMIN) {
+      void initAdminSession();
+    }
   });
 
   /* ------------------- Conexión, cola e índice ------------------- */
@@ -444,6 +450,7 @@ async function bootstrap() {
     applyRoleToUi(session);
     // El kiosco solo registra si el dispositivo está configurado.
     renderDeviceState(session.configured);
+    renderLoginState(session);
     if (session.canAdmin) {
       subscribeAll();
     } else {

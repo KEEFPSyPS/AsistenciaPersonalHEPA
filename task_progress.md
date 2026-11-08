@@ -294,6 +294,91 @@ Se verificó que `logoAppHepa.png` (3 MB) **no existe ni en `public/` ni en
 
 ---
 
+## Fase 5 — Seguridad y calidad (completada)
+
+### 5.1 Reglas de Firestore de mínimo privilegio
+
+- `firestore.rules` reescrito desde cero: **nada** se permite sin
+  autenticación y rol. Cualquier ruta no declarada → denegada (falla cerrado).
+- Roles por custom claims: `admin`, `supervisor`, `kiosco`.
+- **`attendance_logs` es inmutable para todos**, incluido admin. Las
+  correcciones van a `attendance_corrections` con motivo obligatorio.
+- **Incapacidades** (dato de salud): lectura y escritura **solo admin**.
+- **`audit_log`**: solo admin crea, con `actorUid`/`actorEmail` del token y
+  `ts == request.time`; sin update ni delete. El kiosco no escribe auditoría.
+- Validaciones: UUID, `personId` existente, 4 acciones, 2 orígenes,
+  `clientTs` entre −30 días y +5 min, `dayKey`, `deviceId` y tamaños.
+- **No se exige `active == true`** al crear (decisión documentada: un check
+  offline anterior a la desactivación debe sincronizarse).
+- Se elimina `firestore.rules.dev`; `firebase.json` apunta solo a
+  `firestore.rules`. `storage.rules` con `allow read, write: if false`.
+- **64 pruebas de reglas** con el emulador (`npm run test:rules`).
+
+### 5.2 Dos apps de Firebase con roles en cliente
+
+- Apps **`kiosk`** (persistentLocalCache) y **`admin`** (memoryLocalCache),
+  con Authentication independiente: entrar como admin en la tablet **no pisa**
+  la sesión del kiosco.
+- `disposeAdminFirebase()` termina Firestore, elimina la app y limpia
+  `hepaAdmin.*` al cerrar sesión.
+- La app de administración **no se inicializa al arrancar**: se carga al abrir
+  la pantalla de acceso (mejor LCP en el kiosco).
+- Cuenta dedicada de kiosco por dispositivo, configurada una sola vez; la
+  contraseña nunca se guarda. Estado "Dispositivo sin configurar" bloquea el
+  registro.
+- Interfaz adaptada por rol (`data-require-admin`, pestaña Registros oculta
+  al supervisor) **sin sustituir** a las reglas.
+- El supervisor no se suscribe a incapacidades (no puede leerlas).
+
+### 5.3 Auditoría y scripts de seguridad
+
+- `js/utils/audit.js`: registra **solo nombres de campos**, nunca valores ni
+  datos de salud.
+- Auditoría conectada a alta, edición, cambio de estado y baja de personas, y
+  a alta y baja de permisos e incapacidades; anulación con `attendance.cancel`.
+- El registro incluye `tz` para trazabilidad histórica.
+- `scripts/set-claims.mjs`: Admin SDK, credenciales **fuera del repositorio**
+  (verificado), asigna y revoca roles, sabe crear usuarios.
+- `scripts/guard-deploy.mjs`: exige la bandera
+  `--confirmo-despliegue-a-produccion` y verifica reglas de producción,
+  ausencia de `firestore.rules.dev` y build presente.
+
+### 5.4 CSP estricta y cabeceras
+
+- CSP **sin `'unsafe-inline'`** en `style-src`: se eliminaron los dos únicos
+  estilos inline (avatar y sprite) usando 12 clases CSS estables.
+- `connect-src` solo con los 4 hosts de Firebase, **sin comodines ni
+  cloudfunctions**.
+- HSTS **sin preload**, nosniff, Referrer-Policy, Permissions-Policy
+  (cámara solo self), X-Frame-Options, COOP y CORP.
+- **0 violaciones de CSP** verificadas con un servidor que aplica las mismas
+  cabeceras; cámara, service worker y exportación funcionando.
+- Al usar `initializeAuth` sin iframe se **eliminaron 134 KB de dependencias
+  externas** (`apis.google.com` + `__/auth/iframe.js`).
+
+### 5.5 App Check y documentación
+
+- Integración de App Check con **reCAPTCHA v3**, variable de sitio en
+  `.env.local` (**vacía**: no bloqueante) y modo **monitor** por defecto.
+- Formulario de **configuración del dispositivo** con validación accesible.
+- **`docs/SEGURIDAD.md`**: modelo de roles, tabla de permisos, validaciones,
+  riesgos residuales, MFA (requisitos y coste), checklist manual de consola
+  (incluida la creación de la clave de reCAPTCHA) y plan de despliegue por
+  etapas con reversión.
+
+### Verificación
+
+| Prueba | Resultado |
+|---|---|
+| `npm run test:rules` | **78/78** (incluye E2E con reglas reales) |
+| `npm test` | **82/82** |
+| Contraste AA | 48 pares |
+| Codificación | 72 archivos UTF-8 sin BOM |
+| CSP | **0 violaciones**, 0 errores de consola |
+| Lighthouse móvil | **Accesibilidad 100 · Buenas prácticas 100 · SEO 100** |
+
+---
+
 ## Fase 4 — Diseño responsivo y accesibilidad (completada)
 
 ### Aclaraciones de la entrega anterior
