@@ -3,7 +3,7 @@
  */
 import { CODE_RULES, MESSAGES } from '../config.js';
 import { state, personById } from '../state.js';
-import { byId, setText } from '../utils/dom.js';
+import { byId, setHidden, setText } from '../utils/dom.js';
 import { isValidCode, normalizeCode } from '../utils/id.js';
 import { createPerson, deletePerson, updatePerson } from '../repository.js';
 import { showToast } from '../ui/toast.js';
@@ -69,23 +69,64 @@ export function openEditPerson(personId) {
   openModal('modal-person');
 }
 
+/** Muestra un error junto al campo y lo vincula con aria-describedby. */
+function showFieldError(fieldId, message) {
+  const field = byId(fieldId);
+  const error = byId(`${fieldId}-error`);
+  if (error) {
+    setText(error, message);
+    setHidden(error, false);
+  }
+  field?.setAttribute('aria-invalid', 'true');
+}
+
+/** Limpia el error de un campo. */
+function clearFieldError(fieldId) {
+  const field = byId(fieldId);
+  const error = byId(`${fieldId}-error`);
+  if (error) {
+    setText(error, '');
+    setHidden(error, true);
+  }
+  field?.removeAttribute('aria-invalid');
+}
+
+/** Limpia todos los errores del formulario de persona. */
+function clearPersonErrors() {
+  ['person-code', 'person-name', 'person-role'].forEach(clearFieldError);
+}
+
 /** Valida el formulario de persona. */
 function validatePersonForm() {
+  clearPersonErrors();
   const code = normalizeCode(byId('person-code')?.value ?? '');
   const name = byId('person-name')?.value?.trim() ?? '';
   const role = byId('person-role')?.value?.trim() ?? '';
 
-  if (!code || !name || !role) {
-    showToast(MESSAGES.emptyFields, 'error');
+  if (!code) {
+    showFieldError('person-code', 'Escribe el código personal.');
+    byId('person-code')?.focus();
     return null;
   }
   if (!isValidCode(code)) {
-    showToast(CODE_RULES.patternHint, 'error');
+    showFieldError('person-code', CODE_RULES.patternHint);
+    byId('person-code')?.focus();
     return null;
   }
   const duplicated = state.people.some((person) => person.code === code && person.id !== state.editingPersonId);
   if (duplicated) {
-    showToast(MESSAGES.duplicateCode, 'error');
+    showFieldError('person-code', MESSAGES.duplicateCode);
+    byId('person-code')?.focus();
+    return null;
+  }
+  if (!name) {
+    showFieldError('person-name', 'Escribe el nombre completo.');
+    byId('person-name')?.focus();
+    return null;
+  }
+  if (!role) {
+    showFieldError('person-role', 'Escribe el cargo.');
+    byId('person-role')?.focus();
     return null;
   }
   return { code, name, role, active: byId('person-active')?.checked !== false };

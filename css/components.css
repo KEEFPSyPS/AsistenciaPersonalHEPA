@@ -32,12 +32,13 @@
 
 .btn--primary {
   background: var(--color-accent);
-  color: #fff;
+  color: var(--color-on-accent);
   box-shadow: var(--shadow-sm);
 }
 
 .btn--primary:hover {
   background: var(--color-accent-strong);
+  color: var(--color-on-accent);
 }
 
 .btn--ghost {
@@ -48,21 +49,33 @@
 
 .btn--ghost:hover {
   background: var(--color-surface-alt);
+  color: var(--color-text);
 }
 
 .btn--danger {
   background: var(--color-danger);
-  color: #fff;
+  color: var(--color-on-danger);
+  font-weight: 800;
+}
+
+.btn--danger:hover {
+  filter: brightness(1.08);
 }
 
 .btn--success {
   background: var(--color-success);
-  color: #fff;
+  color: var(--color-on-success);
+  font-weight: 800;
+}
+
+.btn--success:hover {
+  filter: brightness(1.08);
 }
 
 .btn--info {
   background: var(--color-info);
-  color: #fff;
+  color: var(--color-on-info);
+  font-weight: 800;
 }
 
 .btn--danger-text {
@@ -85,8 +98,10 @@
   justify-content: center;
   width: var(--tap-target);
   height: var(--tap-target);
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
+  border: 2px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text-soft);
   transition: background-color 0.15s ease, color 0.15s ease;
@@ -94,10 +109,17 @@
 
 .btn-icon:hover {
   background: var(--color-surface-alt);
+  color: var(--color-text);
 }
 
 .btn-icon--danger {
   color: var(--color-danger);
+  border-color: currentColor;
+}
+
+.btn-icon--danger:hover {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
 }
 
 .link-button {
@@ -154,9 +176,24 @@
 }
 
 .field__error {
-  font-size: var(--text-xs);
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 700;
   color: var(--color-danger);
+}
+
+.field__error::before {
+  content: '⚠';
+  font-size: 1em;
+}
+
+.field__input:disabled,
+.field__input[readonly] {
+  color: var(--color-text-soft);
+  background: var(--color-surface-alt);
+  border-style: dashed;
 }
 
 .field-row {
@@ -200,6 +237,75 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+/*
+ * Tablas: scrollean dentro de su propio contenedor, nunca la página.
+ * En pantallas chicas se convierten en tarjetas (`data-label` en cada celda).
+ */
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.table th {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-soft);
+  background: var(--color-surface-alt);
+}
+
+/* Conversión a tarjetas en pantallas estrechas (sin scroll horizontal) */
+@media (max-width: 47.99rem) {
+  .table--cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .table--cards tr {
+    display: block;
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .table--cards td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    border: 0;
+    white-space: normal;
+  }
+
+  .table--cards td::before {
+    content: attr(data-label);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--color-text-soft);
+    flex: none;
+  }
 }
 
 /* --------------------------------- Chips --------------------------------- */
@@ -226,7 +332,8 @@
 .chip.is-active {
   background: var(--color-accent);
   border-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-on-accent);
+  font-weight: 800;
 }
 
 .chip input {
@@ -336,47 +443,54 @@
   display: none;
   align-items: center;
   justify-content: center;
-  padding: max(var(--space-4), var(--safe-top)) var(--space-4) max(var(--space-4), var(--safe-bottom));
-  background: rgb(6 13 24 / 62%);
+  padding: max(var(--space-3), var(--safe-top)) var(--space-3) max(var(--space-3), var(--safe-bottom));
+  background: rgb(6 13 24 / 70%);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-overlay.is-open {
   display: flex;
 }
 
+/*
+ * El modal ocupa como máximo el alto visible y hace scroll INTERNO:
+ * el cuerpo se desplaza y los botones de acción quedan siempre visibles.
+ */
 .modal {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: min(100%, 32rem);
-  max-height: calc(100dvh - 2 * var(--space-4));
-  overflow-y: auto;
-  padding: var(--space-5);
+  max-height: calc(var(--viewport-height) - 2 * var(--space-4));
+  overflow: hidden;
+  padding: 0;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-lg);
 }
 
-.modal--narrow {
-  width: min(100%, 24rem);
-}
-
-.modal--center {
-  text-align: center;
+.modal__title,
+.modal__subtitle,
+.modal__text {
+  margin-inline: var(--space-5);
 }
 
 .modal__title {
   font-size: var(--text-lg);
-  margin-bottom: var(--space-4);
+  padding-top: var(--space-4);
+  padding-right: var(--space-6);
+  margin-bottom: var(--space-3);
 }
 
 .modal__subtitle {
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
   font-size: var(--text-sm);
   margin-bottom: var(--space-3);
 }
 
 .modal__text {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   color: var(--color-text-soft);
   margin-bottom: var(--space-4);
 }
@@ -385,6 +499,7 @@
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
+  z-index: 2;
   width: auto;
   min-width: var(--tap-target);
   padding-inline: var(--space-2);
@@ -392,11 +507,59 @@
   font-weight: 700;
 }
 
+/* El formulario hace scroll interno; los botones quedan fijos abajo */
+.modal .form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+.modal .form > .btn--block {
+  position: sticky;
+  bottom: 0;
+}
+
 .modal__actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-3);
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+.modal--narrow {
+  width: min(100%, 26rem);
+}
+
+.modal--center {
+  text-align: center;
+}
+
+/* En pantallas muy bajas el modal ocupa todo el alto disponible */
+@media (max-height: 32rem) {
+  .modal {
+    max-height: calc(var(--viewport-height) - var(--space-2));
+    width: min(100%, 44rem);
+  }
+
+  .modal .form {
+    gap: var(--space-2);
+    padding-bottom: var(--space-3);
+  }
+
+  .modal__title {
+    font-size: var(--text-base);
+    padding-top: var(--space-2);
+    margin-bottom: var(--space-2);
+  }
+
+  .field__input {
+    min-height: 40px;
+  }
 }
 
 .qr-canvas {
@@ -450,18 +613,22 @@
 
 .toast--success {
   background: var(--color-success);
+  color: var(--color-on-success);
 }
 
 .toast--error {
   background: var(--color-danger);
+  color: var(--color-on-danger);
 }
 
 .toast--warning {
   background: var(--color-warning);
+  color: var(--color-on-warning);
 }
 
 .toast--info {
   background: var(--color-info);
+  color: var(--color-on-info);
 }
 
 @media (min-width: 40rem) {

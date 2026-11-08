@@ -24,3 +24,6 @@ Thumbs.db
 *.err
 .vscode/*
 !.vscode/extensions.json
+
+# Capturas de las pruebas de responsive (Fase 4)
+screenshots/

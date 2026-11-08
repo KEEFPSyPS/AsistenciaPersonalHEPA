@@ -294,6 +294,75 @@ Se verificó que `logoAppHepa.png` (3 MB) **no existe ni en `public/` ni en
 
 ---
 
+## Fase 4 — Diseño responsivo y accesibilidad (completada)
+
+### Aclaraciones de la entrega anterior
+
+- **Shortcuts del manifest:** había **5** (los 4 checks + "Administración").
+  Se ha dejado en los **4 checks**; el acceso a administración permanece
+  visible en el kiosco pero no como acceso directo del icono.
+- **Zoom:** el viewport es `width=device-width, initial-scale=1,
+  viewport-fit=cover`, **sin `user-scalable=no` ni `maximum-scale`**.
+  Verificado por script (`bloqueaZoom: false`).
+
+### Kiosco
+
+- Rejilla de checks: **2×2 en vertical**, **4 en fila** desde 48rem, y
+  **2×2 + panel a la derecha** en horizontal con poca altura.
+- Título con `--text-kiosk` (hasta 3rem) y nombre confirmado con
+  `--text-kiosk-confirm` (hasta 3.4rem): legibles a un metro en tablet.
+- Todo con `dvh` (`--viewport-height`, con respaldo `100vh`),
+  `env(safe-area-inset-*)`, `clamp()` y grid/flex.
+- Visor de cámara limitado a `45dvh` para no empujar los botones.
+- Teclado y confirmación con scroll **interno**: los botones de acción
+  quedan fijos con `position: sticky` y siempre visibles.
+- Teclas: **143×80 px** en tablet, **93-127×48 px** en celular (nunca <48).
+- Estado del check: borde grueso + marca ✓ además del color (no depende
+  solo del color).
+
+### Panel
+
+- Sin `max-width` que limite la app (de 480 px a `100rem`).
+- Listas y rejillas adaptativas (1 → 2 → 3 → 4 columnas).
+- Clases `.table-scroll` y `.table--cards` para que las tablas scrolleen en
+  su propio contenedor o se conviertan en tarjetas.
+- Modales con scroll interno y botón de guardar siempre visible.
+- Áreas táctiles ≥ 44×44 px verificadas automáticamente.
+
+### Accesibilidad AA
+
+- **48 pares de color verificados** con `tools/check-contrast.mjs`
+  (4.5:1 texto, 3:1 íconos y bordes) en claro y oscuro.
+- Tokens `--color-on-*` para texto sobre fondos de color.
+- Foco visible y consistente (outline 3px + halo) en todos los controles.
+- `inert` en las vistas ocultas: nada enfocable dentro de contenido oculto.
+- `aria-pressed` en los 4 checks y en el interruptor de tema;
+  `aria-live` en conexión, pendientes y mensajes; `role="alert"` en errores.
+- Errores de formulario vinculados con `aria-describedby` + `aria-invalid`.
+- `prefers-reduced-motion`, `prefers-contrast: more` y estilos de impresión.
+- `theme-color` claro/oscuro en el HTML y sincronizado al cambiar de tema.
+
+### Herramientas nuevas
+
+- `tools/check-contrast.mjs` — verifica el contraste AA de los tokens.
+- `tools/test-responsive.mjs` — 7 tamaños × 5 vistas con Playwright:
+  desbordamiento, botones fuera de pantalla, áreas táctiles, modales y
+  axe-core en claro/oscuro. Capturas en `screenshots/` (ignorada por git).
+
+### Verificación
+
+- **Layout:** 35 combinaciones sin desbordamiento horizontal, 0 modales
+  fuera del viewport, 0 áreas táctiles menores de 44 px.
+- **axe-core (WCAG 2.1 AA):** **0 violaciones** en 8 informes
+  (tablet y celular × panel y kiosco × claro y oscuro).
+- **Vitest:** 75/75 (sin cambios en la lógica).
+- **Lighthouse móvil: Rendimiento 99 · Accesibilidad 100 · Buenas
+  prácticas 100 · SEO 100** (LCP 1.71 s).
+- **No regresión offline:** service worker activo, CSS nuevo precacheado,
+  la app abre sin red con los 4 checks, zoom no bloqueado.
+
+---
+
 ## Fases siguientes
 
 - [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva
@@ -301,7 +370,8 @@ Se verificó que `logoAppHepa.png` (3 MB) **no existe ni en `public/` ni en
 - [x] **Fase 3** — Service worker, caché offline de Firestore, cola de
       pendientes, índice local del kiosco (`settings/kiosk_index`), manifest e
       imágenes optimizadas. **Completada.**
-- [ ] **Fase 4** — Diseño responsivo completo y accesibilidad AA.
+- [x] **Fase 4** — Diseño responsivo completo y accesibilidad AA.
+      **Completada.**
 - [ ] **Fase 5** — Auth con roles (incluida una **cuenta dedicada de kiosco**
       con custom claim `kiosco`, en lugar de sesión anónima), reglas de
       Firestore de mínimo privilegio, App Check, auditoría, cabeceras de

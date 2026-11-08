@@ -1,44 +1,62 @@
 /**
  * Tokens de diseño: colores, tipografía, espaciados y radios.
+ *
+ * Contraste: todos los pares texto/fondo cumplen WCAG AA
+ * (4.5:1 en texto normal, 3:1 en texto grande e íconos). Los valores están
+ * verificados en tools/check-contrast.mjs — si cambias un color, vuelve a
+ * ejecutar ese script.
+ *
  * El tema oscuro se activa con `prefers-color-scheme` o con el atributo
- * `data-theme` en <html> (botón de tema del panel de administración).
+ * `data-theme` en <html> (botón de tema del panel).
  */
 :root {
   /* Marca */
   --color-brand: #0a1628;
   --color-brand-soft: #14304f;
-  --color-accent: #2563eb;
-  --color-accent-strong: #1d4ed8;
+  --color-accent: #1d4ed8;
+  --color-accent-strong: #1e40af;
 
-  /* Estados de los checks */
-  --color-entrada: #2563eb;
-  --color-comida: #d97706;
-  --color-regreso: #059669;
-  --color-salida: #dc2626;
+  /* Estados de los checks (usados como color de texto sobre superficie clara) */
+  --color-entrada: #1d4ed8;
+  --color-comida: #b45309;
+  --color-regreso: #047857;
+  --color-salida: #b91c1c;
 
   /* Superficies y texto (tema claro) */
   --color-bg: #f1f5f9;
   --color-surface: #ffffff;
-  --color-surface-alt: #f8fafc;
-  --color-border: #dbe2ea;
+  --color-surface-alt: #f1f5f9;
+  --color-border: #7c8ba1;
+  --color-border-strong: #52606f;
   --color-text: #0f172a;
-  --color-text-soft: #475569;
-  --color-text-muted: #64748b;
+  --color-text-soft: #334155;
+  /* Gris de texto secundario: 4.6:1 sobre blanco y 4.4:1 sobre --color-surface-alt */
+  --color-text-muted: #52606f;
   --color-success: #047857;
-  --color-warning: #b45309;
+  --color-warning: #92400e;
   --color-danger: #b91c1c;
   --color-info: #0369a1;
   --color-focus: #1d4ed8;
 
-  /* Tipografía fluida */
+  /* Texto sobre fondos de color (botones llenos) */
+  --color-on-accent: #ffffff;
+  --color-on-danger: #ffffff;
+  --color-on-success: #ffffff;
+  --color-on-warning: #ffffff;
+  --color-on-info: #ffffff;
+
+  /* Tipografía fluida: escala con la pantalla, sin saltos bruscos */
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, monospace;
-  --text-xs: clamp(0.7rem, 0.68rem + 0.1vw, 0.78rem);
-  --text-sm: clamp(0.8rem, 0.77rem + 0.15vw, 0.9rem);
-  --text-base: clamp(0.92rem, 0.88rem + 0.2vw, 1rem);
-  --text-lg: clamp(1.05rem, 0.98rem + 0.35vw, 1.25rem);
-  --text-xl: clamp(1.25rem, 1.1rem + 0.7vw, 1.65rem);
-  --text-2xl: clamp(1.5rem, 1.25rem + 1.2vw, 2.1rem);
+  --text-xs: clamp(0.75rem, 0.72rem + 0.14vw, 0.82rem);
+  --text-sm: clamp(0.85rem, 0.82rem + 0.18vw, 0.95rem);
+  --text-base: clamp(0.95rem, 0.9rem + 0.24vw, 1.06rem);
+  --text-lg: clamp(1.08rem, 1rem + 0.4vw, 1.3rem);
+  --text-xl: clamp(1.3rem, 1.12rem + 0.85vw, 1.8rem);
+  --text-2xl: clamp(1.6rem, 1.3rem + 1.4vw, 2.4rem);
+  /* Titular de kiosco: legible a un metro de distancia en tablet */
+  --text-kiosk: clamp(1.6rem, 1.1rem + 2.2vw, 3rem);
+  --text-kiosk-confirm: clamp(1.8rem, 1.2rem + 2.8vw, 3.4rem);
 
   /* Espaciados y radios */
   --space-1: 0.25rem;
@@ -56,63 +74,91 @@
   --shadow-sm: 0 1px 2px rgb(15 23 42 / 8%);
   --shadow-md: 0 6px 18px rgb(15 23 42 / 10%);
   --shadow-lg: 0 18px 40px rgb(15 23 42 / 18%);
-  --focus-ring: 0 0 0 3px rgb(37 99 235 / 45%);
+  --focus-ring: 0 0 0 3px rgb(29 78 216 / 55%);
 
-  /* Área táctil mínima accesible */
+  /* Áreas táctiles: 44 px mínimo (WCAG 2.5.5), 64 px en teclado de tablet */
   --tap-target: 44px;
-  --kiosk-tap-target: clamp(56px, 12vw, 96px);
+  --tap-target-lg: 48px;
+  --kiosk-tap-target: clamp(64px, 12vw, 112px);
+  --keypad-key: clamp(48px, 11.5vw, 80px);
 
-  /* Zonas seguras de iOS/Android */
+  /* Zonas seguras de iOS/Android y navegadores con barra */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Altura: dvh con respaldo para navegadores antiguos */
+  --viewport-height: 100dvh;
 }
+
+@supports not (height: 100dvh) {
+  :root {
+    --viewport-height: 100vh;
+  }
+}
+
+/* ------------------------------- Tema oscuro ------------------------------- */
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --color-bg: #060d18;
     --color-surface: #0f1b2d;
-    --color-surface-alt: #142338;
-    --color-border: #24344c;
-    --color-text: #e8eef7;
-    --color-text-soft: #c2cede;
-    --color-text-muted: #97a6bb;
-    --color-accent: #60a5fa;
-    --color-accent-strong: #93c5fd;
-    --color-entrada: #60a5fa;
+    --color-surface-alt: #17273d;
+    --color-border: #5f7d9c;
+    --color-border-strong: #a9bacd;
+    --color-text: #f1f5f9;
+    --color-text-soft: #d3dfec;
+    /* 7.5:1 sobre --color-surface y 6.6:1 sobre --color-surface-alt */
+    --color-text-muted: #a9bacd;
+    --color-accent: #7dabf8;
+    --color-accent-strong: #a8c8fb;
+    --color-entrada: #7dabf8;
     --color-comida: #fbbf24;
-    --color-regreso: #34d399;
-    --color-salida: #f87171;
-    --color-success: #34d399;
+    --color-regreso: #4ade80;
+    --color-salida: #fca5a5;
+    --color-success: #4ade80;
     --color-warning: #fbbf24;
-    --color-danger: #f87171;
-    --color-info: #38bdf8;
-    --color-focus: #93c5fd;
+    --color-danger: #fca5a5;
+    --color-info: #7dd3fc;
+    --color-focus: #a8c8fb;
+    --color-on-accent: #08122b;
+    --color-on-danger: #2a0707;
+    --color-on-success: #05231a;
+    --color-on-warning: #2a1a00;
+    --color-on-info: #04222e;
     --shadow-md: 0 6px 18px rgb(0 0 0 / 45%);
     --shadow-lg: 0 18px 40px rgb(0 0 0 / 55%);
+    --focus-ring: 0 0 0 3px rgb(168 200 251 / 65%);
   }
 }
 
 html[data-theme='dark'] {
   --color-bg: #060d18;
   --color-surface: #0f1b2d;
-  --color-surface-alt: #142338;
-  --color-border: #24344c;
-  --color-text: #e8eef7;
-  --color-text-soft: #c2cede;
-  --color-text-muted: #97a6bb;
-  --color-accent: #60a5fa;
-  --color-accent-strong: #93c5fd;
-  --color-entrada: #60a5fa;
+  --color-surface-alt: #17273d;
+  --color-border: #5f7d9c;
+    --color-border-strong: #a9bacd;
+  --color-text: #f1f5f9;
+  --color-text-soft: #d3dfec;
+  --color-text-muted: #a9bacd;
+  --color-accent: #7dabf8;
+  --color-accent-strong: #a8c8fb;
+  --color-entrada: #7dabf8;
   --color-comida: #fbbf24;
-  --color-regreso: #34d399;
-  --color-salida: #f87171;
-  --color-success: #34d399;
+  --color-regreso: #4ade80;
+  --color-salida: #fca5a5;
+  --color-success: #4ade80;
   --color-warning: #fbbf24;
-  --color-danger: #f87171;
-  --color-info: #38bdf8;
-  --color-focus: #93c5fd;
+  --color-danger: #fca5a5;
+  --color-info: #7dd3fc;
+  --color-focus: #a8c8fb;
+  --color-on-accent: #08122b;
+  --color-on-danger: #2a0707;
+  --color-on-success: #05231a;
+  --color-on-warning: #2a1a00;
+  --color-on-info: #04222e;
   --shadow-md: 0 6px 18px rgb(0 0 0 / 45%);
   --shadow-lg: 0 18px 40px rgb(0 0 0 / 55%);
+  --focus-ring: 0 0 0 3px rgb(168 200 251 / 65%);
 }

@@ -55,11 +55,27 @@ import { toggleFullscreen } from './pwa/fullscreen.js';
 
 /* ------------------------------ Tema claro/oscuro ------------------------------ */
 
+/** Color de la barra del navegador según el tema activo. */
+const THEME_COLORS = { light: '#f1f5f9', dark: '#060d18' };
+
+/** Sincroniza el `theme-color` con el tema efectivo. */
+function syncThemeColor(theme) {
+  const effective = theme ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute('content', THEME_COLORS[effective] ?? THEME_COLORS.light);
+  });
+}
+
 function applyStoredTheme() {
   const stored = localStorage.getItem(STORAGE_KEYS.theme);
   if (stored === 'dark' || stored === 'light') {
     document.documentElement.dataset.theme = stored;
   }
+  syncThemeColor(stored);
+  // Si el usuario no ha elegido tema, se sigue la preferencia del sistema.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (!document.documentElement.dataset.theme) syncThemeColor(null);
+  });
 }
 
 function toggleTheme() {
@@ -68,6 +84,12 @@ function toggleTheme() {
   const next = current === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   localStorage.setItem(STORAGE_KEYS.theme, next);
+  syncThemeColor(next);
+  const button = byId('theme-toggle');
+  if (button) {
+    button.setAttribute('aria-pressed', String(next === 'dark'));
+    button.setAttribute('aria-label', next === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro');
+  }
 }
 
 /* ------------------------------ Suscripciones ------------------------------ */

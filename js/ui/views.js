@@ -37,10 +37,14 @@ export function showView(view) {
     element.classList.remove('is-active');
     element.classList.add('hidden');
     element.setAttribute('hidden', '');
+    // `inert` quita del orden de tabulación sin dejar elementos enfocables
+    // dentro de un contenedor oculto (evita el aviso aria-hidden-focus).
+    element.setAttribute('inert', '');
     element.setAttribute('aria-hidden', 'true');
   });
   target.classList.remove('hidden');
   target.removeAttribute('hidden');
+  target.removeAttribute('inert');
   target.classList.add('is-active');
   target.removeAttribute('aria-hidden');
   currentView = view;

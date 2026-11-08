@@ -3,8 +3,32 @@
  * Un único flujo de autenticación (sin tokens mágicos ni accesos ocultos).
  */
 import { authErrorMessage, loginAdmin } from '../auth.js';
-import { byId, setText } from '../utils/dom.js';
+import { byId, setHidden, setText } from '../utils/dom.js';
 import { showToast } from '../ui/toast.js';
+
+/** Muestra el error de acceso junto al formulario (accesible). */
+function showLoginError(message) {
+  const host = byId('login-error');
+  if (!host) {
+    showToast(message, 'error');
+    return;
+  }
+  setText(host, message);
+  setHidden(host, false);
+  byId('login-email')?.setAttribute('aria-invalid', 'true');
+  byId('login-password')?.setAttribute('aria-invalid', 'true');
+}
+
+/** Limpia el error de acceso. */
+function clearLoginError() {
+  const host = byId('login-error');
+  if (host) {
+    setText(host, '');
+    setHidden(host, true);
+  }
+  byId('login-email')?.removeAttribute('aria-invalid');
+  byId('login-password')?.removeAttribute('aria-invalid');
+}
 
 /** Conecta el formulario de login. */
 export function initLogin({ onSuccess, onCancel }) {
@@ -24,10 +48,11 @@ export function initLogin({ onSuccess, onCancel }) {
     try {
       const user = await loginAdmin(email, password);
       byId('login-password').value = '';
+      clearLoginError();
       showToast('Sesión iniciada', 'success');
       onSuccess?.(user);
     } catch (error) {
-      showToast(authErrorMessage(error), 'error');
+      showLoginError(authErrorMessage(error));
     } finally {
       submit?.removeAttribute('aria-busy');
       if (submit) submit.disabled = false;

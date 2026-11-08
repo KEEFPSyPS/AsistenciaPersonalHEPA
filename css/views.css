@@ -9,9 +9,10 @@
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  min-height: 100dvh;
+  min-height: var(--viewport-height);
+  padding-top: max(var(--space-3), var(--safe-top));
   padding-inline: max(var(--space-4), var(--safe-left)) max(var(--space-4), var(--safe-right));
-  padding-bottom: max(var(--space-4), var(--safe-bottom));
+  padding-bottom: max(var(--space-3), var(--safe-bottom));
 }
 
 .view {
@@ -19,39 +20,44 @@
   flex-direction: column;
   gap: var(--space-4);
   width: 100%;
-  max-width: 72rem;
+  /* Sin tope artificial: en monitores grandes se aprovecha todo el ancho */
+  max-width: 100rem;
   margin-inline: auto;
-  padding-block: var(--space-5) var(--space-4);
+  padding-block: var(--space-4);
   align-self: stretch;
   min-width: 0;
+  min-height: 0;
 }
 
 .view__header {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   text-align: center;
+  flex: none;
 }
 
 .view__title {
-  font-size: var(--text-xl);
+  /* Título grande, legible a un metro en la tablet del kiosco */
+  font-size: var(--text-kiosk);
+  line-height: 1.15;
   color: var(--color-text);
 }
 
 .view__subtitle {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  max-width: 42ch;
+  font-size: var(--text-base);
+  color: var(--color-text-soft);
+  max-width: 48ch;
 }
 
 .brand-logo {
-  width: clamp(64px, 18vw, 112px);
+  width: clamp(56px, 12vw, 112px);
   height: auto;
 }
 
 .brand-logo--sm {
-  width: clamp(56px, 14vw, 88px);
+  width: clamp(48px, 10vw, 88px);
 }
 
 .brand-logo--xs {
@@ -145,10 +151,19 @@
 }
 
 /* --------------------------------- Kiosco --------------------------------- */
+
+/*
+ * Rejilla de checks: 2×2 en vertical y en pantallas estrechas, 4 en fila
+ * cuando hay ancho suficiente. `auto-fit` + `minmax` evita desbordes sin
+ * necesidad de media queries rígidas.
+ */
 .action-grid {
   display: grid;
-  gap: var(--space-3);
+  gap: clamp(var(--space-2), 2vw, var(--space-4));
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
 }
 
 .action-button {
@@ -156,15 +171,18 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-height: var(--kiosk-tap-target);
-  padding: var(--space-4) var(--space-3);
+  min-width: 0;
+  padding: clamp(var(--space-2), 2.5vw, var(--space-5)) var(--space-2);
   border-radius: var(--radius-lg);
   border: 3px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: var(--text-base);
+  font-size: clamp(var(--text-sm), 1.6vw + 0.5rem, var(--text-lg));
   font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
   box-shadow: var(--shadow-sm);
   transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -178,14 +196,23 @@
 }
 
 .action-button .icon {
-  width: clamp(1.75rem, 6vw, 2.5rem);
-  height: clamp(1.75rem, 6vw, 2.5rem);
+  width: clamp(1.75rem, 5vw + 0.5rem, 3rem);
+  height: clamp(1.75rem, 5vw + 0.5rem, 3rem);
   color: var(--action-color, var(--color-accent));
 }
 
+/* Estado seleccionado: color + borde grueso + marca visible, no solo color */
 .action-button.is-active {
   border-color: var(--action-color, var(--color-accent));
-  background: color-mix(in srgb, var(--action-color, var(--color-accent)) 12%, var(--color-surface));
+  border-width: 5px;
+  background: var(--color-surface-alt);
+}
+
+.action-button.is-active::after {
+  content: '✓';
+  font-size: var(--text-lg);
+  line-height: 1;
+  color: var(--action-color, var(--color-accent));
 }
 
 .action-button--entrada {
@@ -204,15 +231,20 @@
   --action-color: var(--color-salida);
 }
 
+/* Visor de cámara: se adapta al espacio disponible sin deformarse */
 .scanner {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .scanner__frame {
-  width: min(100%, 26rem);
+  width: min(100%, 22rem);
+  /* Máximo 45% de la altura de la ventana para no empujar los botones */
+  max-height: min(45dvh, 22rem);
   aspect-ratio: 1;
   overflow: hidden;
   border: 3px solid var(--color-accent);
@@ -314,38 +346,42 @@
 .keypad {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  width: min(100%, 26rem);
-  padding: var(--space-4);
+  gap: clamp(var(--space-1), 1.4vh, var(--space-3));
+  width: min(100%, 30rem);
+  max-height: 100%;
+  padding: clamp(var(--space-2), 2vh, var(--space-4));
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .keypad__label {
   text-align: center;
   font-size: var(--text-sm);
   font-weight: 700;
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
 .keypad__display {
   display: block;
-  min-height: clamp(56px, 14vw, 72px);
-  padding: var(--space-2) var(--space-4);
+  min-height: clamp(44px, 9vh, 72px);
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-surface-alt);
-  border: 2px dashed var(--color-border);
+  border: 2px solid var(--color-border);
   font-family: var(--font-mono);
-  font-size: clamp(1.5rem, 6vw, 2rem);
+  font-size: clamp(1.25rem, 4vw + 0.5rem, 2rem);
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.14em;
   text-align: center;
-  line-height: 1.5;
+  line-height: 1.45;
   word-break: break-all;
+  color: var(--color-text);
 }
 
 .keypad__display.is-empty {
@@ -367,19 +403,21 @@
 .keypad__keys {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: clamp(0.3rem, 1vh, var(--space-2));
 }
 
+/* Teclas: mínimo 48 px en celular, 64-80 px en tablet (WCAG 2.5.5) */
 .keypad__key {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: clamp(56px, 13vw, 72px);
+  min-height: var(--keypad-key);
+  min-width: var(--tap-target);
   border-radius: var(--radius-md);
   border: 2px solid var(--color-border);
   background: var(--color-surface-alt);
   color: var(--color-text);
-  font-size: clamp(1.25rem, 5vw, 1.6rem);
+  font-size: clamp(1.15rem, 3.2vw + 0.4rem, 1.7rem);
   font-weight: 800;
   font-family: var(--font-mono);
   transition: transform 0.1s ease, background-color 0.15s ease;
@@ -391,17 +429,22 @@
 }
 
 .keypad__key:disabled {
-  opacity: 0.45;
+  /* Estados desactivados con contraste suficiente y sin depender del color */
+  opacity: 1;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border-style: dashed;
   cursor: not-allowed;
 }
 
 .keypad__key--action {
   color: var(--color-danger);
-  font-size: 1rem;
+  font-size: clamp(1rem, 2vw, 1.3rem);
 }
 
 .keypad__tools {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
 }
@@ -409,7 +452,11 @@
 .keypad__actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  position: sticky;
+  bottom: 0;
+  background: var(--color-surface);
+  padding-top: var(--space-2);
 }
 
 /* Input real para teclado físico, invisible pero enfocable. */
@@ -427,47 +474,53 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  width: min(100%, 28rem);
-  padding: var(--space-5);
+  gap: clamp(var(--space-1), 1.4vh, var(--space-3));
+  width: min(100%, 34rem);
+  max-height: 100%;
+  padding: clamp(var(--space-3), 2.4vh, var(--space-5));
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-md);
   text-align: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .confirm__prompt {
   font-size: var(--text-base);
   font-weight: 700;
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
 }
 
 .confirm__avatar .avatar {
-  width: clamp(72px, 22vw, 104px);
-  height: clamp(72px, 22vw, 104px);
-  font-size: clamp(1.5rem, 6vw, 2.2rem);
+  width: clamp(64px, 16vh, 120px);
+  height: clamp(64px, 16vh, 120px);
+  font-size: clamp(1.5rem, 5vh, 2.6rem);
 }
 
+/* Nombre confirmado: grande, legible a un metro en la tablet */
 .confirm__name {
-  font-size: var(--text-xl);
+  font-size: var(--text-kiosk-confirm);
   font-weight: 800;
+  line-height: 1.15;
 }
 
 .confirm__role {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  color: var(--color-text-soft);
 }
 
 .confirm__action {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
   padding: var(--space-1) var(--space-4);
   border-radius: var(--radius-pill);
   background: var(--color-surface-alt);
-  font-size: var(--text-base);
+  border: 2px solid currentColor;
+  font-size: var(--text-lg);
   font-weight: 800;
 }
 
@@ -476,7 +529,11 @@
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
   width: 100%;
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
+  position: sticky;
+  bottom: 0;
+  background: var(--color-surface);
+  padding-top: var(--space-2);
 }
 
 /* -------------------------------- Resultado -------------------------------- */
@@ -485,14 +542,17 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  width: min(100%, 28rem);
-  padding: var(--space-6) var(--space-5);
+  width: min(100%, 34rem);
+  max-height: 100%;
+  padding: clamp(var(--space-4), 3vh, var(--space-6)) var(--space-5);
   border-radius: var(--radius-lg);
   text-align: center;
-  color: #fff;
+  color: var(--color-on-success);
   background: var(--color-success);
   box-shadow: var(--shadow-lg);
+  overflow-y: auto;
 }
 
 /* El resultado hereda el color desde la cara contenedora. */
@@ -581,17 +641,13 @@
   border-radius: var(--radius-pill);
   background: var(--color-surface-alt);
   border: 1px solid var(--color-border);
-  scrollbar-width: none;
-}
-
-.tabs::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
 }
 
 .tab {
   flex: 1 0 auto;
-  min-height: 38px;
-  padding: var(--space-1) var(--space-4);
+  min-height: var(--tap-target);
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
   font-size: var(--text-sm);
   font-weight: 700;
@@ -600,6 +656,11 @@
 }
 
 .tab.is-active {
+  background: var(--color-brand);
+  color: #fff;
+}
+
+.tab[aria-selected='true'] {
   background: var(--color-brand);
   color: #fff;
 }
@@ -666,15 +727,17 @@
   flex-direction: column;
   max-height: 62dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .log-row,
 .record-row {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--color-border);
+  min-height: var(--tap-target);
 }
 
 .log-row:last-child,
@@ -931,6 +994,8 @@
 }
 
 /* ------------------------------- Responsivo ------------------------------- */
+
+/* Tablet vertical y escritorio: 4 checks en fila y tipografía mayor */
 @media (min-width: 48rem) {
   .filters__row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -942,10 +1007,12 @@
 
   .action-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-content: center;
   }
 
   .view {
-    padding-block: var(--space-6) var(--space-5);
+    gap: var(--space-5);
+    padding-block: var(--space-5);
   }
 }
 
@@ -955,26 +1022,203 @@
   }
 }
 
-/* Kiosco en horizontal o pantallas de poca altura */
-@media (max-height: 32rem) and (orientation: landscape) {
+/* Monitores grandes: más columnas y aire, sin tocar la legibilidad */
+@media (min-width: 90rem) {
+  .people-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/*
+ * Tablets y celulares en horizontal (poca altura): el kiosco se reorganiza
+ * en dos columnas —checks a la izquierda, acción a la derecha— para que
+ * teclado, confirmación y botones quepan sin scroll de página.
+ */
+@media (orientation: landscape) and (max-height: 40rem) {
   .view__header .brand-logo {
-    width: 56px;
+    width: clamp(40px, 7vh, 64px);
+  }
+
+  .view__title {
+    font-size: clamp(1.1rem, 3.4vh, 1.8rem);
   }
 
   .view__subtitle {
+    font-size: var(--text-sm);
+  }
+
+  .view {
+    gap: var(--space-1) var(--space-3);
+    padding-block: var(--space-1);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'header header'
+      'notice notice'
+      'actions face'
+      'footer footer';
+    align-items: start;
+  }
+
+  /* El encabezado ocupa la fila superior; los avisos van en su propia línea */
+  .view__header {
+    grid-area: header;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .view__header .view__subtitle {
+    display: none;
+  }
+
+  .action-grid {
+    grid-area: actions;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+  }
+
+  .action-button {
+    min-height: clamp(64px, 20vh, 96px);
+  }
+
+  .kiosk-face,
+  .scanner,
+  .scanner-hint,
+  .kiosk-action-chip,
+  .offline-hint,
+  .version-banner {
+    grid-area: face;
+    min-height: 0;
+  }
+
+  .status-bar,
+  .kiosk-action-chip {
+    justify-self: center;
+    align-self: center;
+  }
+
+  /* Los avisos y el indicador comparten una franja propia, sin tapar nada */
+  .status-bar,
+  .kiosk-action-chip,
+  .offline-hint,
+  .version-banner {
+    grid-area: notice;
+    justify-self: start;
+    align-self: center;
+    margin: 0;
+    max-width: 100%;
+  }
+
+  /* Se colocan uno al lado del otro dentro de la franja */
+  .kiosk-action-chip {
+    justify-self: start;
+    margin-left: auto;
+  }
+
+  .status-bar {
+    justify-self: start;
+  }
+
+  .offline-hint,
+  .version-banner {
+    font-size: var(--text-xs);
+    padding: 2px var(--space-2);
+  }
+
+  .kiosco-footer {
+    grid-area: footer;
+    flex-direction: row;
+    justify-content: center;
+    padding-top: var(--space-1);
+    margin-top: 0;
+    border-top: 0;
+  }
+
+  .scanner__frame {
+    max-height: min(52dvh, 16rem);
+  }
+
+  .keypad {
+    width: 100%;
+    gap: 0.25rem;
+    padding: var(--space-2);
+  }
+
+  .keypad__label,
+  .keypad__message {
+    font-size: var(--text-xs);
+  }
+
+  .keypad__display {
+    min-height: 40px;
+    font-size: var(--text-lg);
+  }
+
+  .keypad__keys {
+    gap: 0.25rem;
+  }
+
+  .keypad__key {
+    min-height: 48px;
+    font-size: var(--text-base);
+  }
+
+  .confirm {
+    gap: var(--space-1);
+    padding: var(--space-2);
+  }
+
+  .confirm__avatar .avatar {
+    width: clamp(48px, 12vh, 72px);
+    height: clamp(48px, 12vh, 72px);
+  }
+
+  .confirm__name {
+    font-size: clamp(1.3rem, 5vh, 2.2rem);
+  }
+
+  .confirm__prompt,
+  .confirm__role {
+    display: none;
+  }
+
+  .feedback {
+    padding: var(--space-3);
+  }
+
+  .feedback__title {
+    font-size: var(--text-lg);
+  }
+}
+
+/* Celulares muy bajos (kiosco en horizontal 360 px de alto) */
+@media (max-height: 24rem) {
+  /* Las teclas nunca bajan de 48 px (WCAG 2.5.5): se gana espacio con el resto */
+  .keypad__key {
+    min-height: 48px;
+    font-size: var(--text-sm);
+  }
+
+  .keypad__display {
+    min-height: 36px;
+    font-size: var(--text-base);
+  }
+
+  .keypad__label,
+  .keypad__tools {
+    display: none;
+  }
+
+  .confirm__avatar {
     display: none;
   }
 
   .action-button {
-    padding-block: var(--space-2);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001ms !important;
-    transition-duration: 0.001ms !important;
+    min-height: 56px;
   }
 }

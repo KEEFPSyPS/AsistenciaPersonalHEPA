@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Sistema de Control de Asistencia HEPA</title>
   <meta name="description" content="Registro de asistencia del personal de Refaccionarias HEPA: entrada, comida, regreso y salida con código QR o captura manual.">
-  <meta name="theme-color" content="#0a1628">
+  <meta name="theme-color" content="#f1f5f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#060d18" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="HEPA Asistencia">
@@ -135,7 +136,7 @@
     </section>
 
     <!-- ============================= VISTA: LOGIN ============================= -->
-    <section id="view-login" class="view hidden" aria-labelledby="login-title" aria-hidden="true">
+    <section id="view-login" class="view hidden" aria-labelledby="login-title" aria-hidden="true" inert>
       <header class="view__header">
         <img class="brand-logo brand-logo--sm" src="img/Logo_HEPA.webp" width="88" height="88" alt="Refaccionarias HEPA" decoding="async">
         <h1 id="login-title" class="view__title">Acceso administrador</h1>
@@ -146,20 +147,23 @@
         <div class="field">
           <label class="field__label" for="login-email">Correo electrónico</label>
           <input id="login-email" class="field__input" name="email" type="email" autocomplete="username"
-                 required inputmode="email" spellcheck="false" placeholder="nombre@hepa.mx">
+                 required inputmode="email" spellcheck="false" placeholder="nombre@hepa.mx"
+                 aria-describedby="login-error">
         </div>
         <div class="field">
           <label class="field__label" for="login-password">Contraseña</label>
           <input id="login-password" class="field__input" name="password" type="password"
-                 autocomplete="current-password" required minlength="6" placeholder="Contraseña">
+                 autocomplete="current-password" required minlength="6" placeholder="Contraseña"
+                 aria-describedby="login-error">
         </div>
+        <p id="login-error" class="field__error" role="alert" hidden></p>
         <button class="btn btn--primary btn--block" type="submit" id="login-submit">Entrar</button>
         <button class="btn btn--ghost btn--block" type="button" data-action="go-kiosco">Volver al kiosco</button>
       </form>
     </section>
 
     <!-- ========================== VISTA: ADMINISTRACIÓN ========================== -->
-    <section id="view-admin" class="view hidden" aria-labelledby="admin-title" aria-hidden="true">
+    <section id="view-admin" class="view hidden" aria-labelledby="admin-title" aria-hidden="true" inert>
       <header class="admin-header">
         <div class="admin-header__top">
           <div class="admin-header__brand">
@@ -170,8 +174,14 @@
             </div>
           </div>
           <div class="admin-header__actions">
-            <button type="button" class="btn-icon" data-action="toggle-theme" aria-label="Cambiar tema" title="Cambiar tema">Tema</button>
-            <button type="button" class="btn-icon btn-icon--danger" data-action="logout" aria-label="Cerrar sesión" title="Cerrar sesión">Salir</button>
+            <button type="button" class="btn-icon" id="theme-toggle" data-action="toggle-theme"
+                    aria-pressed="false" aria-label="Cambiar a tema oscuro" title="Cambiar tema">
+              <span aria-hidden="true">◐</span>
+            </button>
+            <button type="button" class="btn-icon btn-icon--danger" data-action="logout"
+                    aria-label="Salir" title="Cerrar sesión">
+              <span aria-hidden="true">Salir</span>
+            </button>
           </div>
         </div>
 
@@ -307,18 +317,22 @@
         <div class="field">
           <label class="field__label" for="person-code">Código personal</label>
           <input id="person-code" class="field__input mono" name="code" type="text" required maxlength="20"
-                 autocomplete="off" spellcheck="false" placeholder="HEPA-001" aria-describedby="person-code-help">
+                 autocomplete="off" spellcheck="false" placeholder="HEPA-001"
+                 aria-describedby="person-code-help person-code-error">
           <p id="person-code-help" class="field__help">Es el código del gafete y del QR. De 2 a 20 caracteres: letras, números o guiones.</p>
+          <p id="person-code-error" class="field__error" role="alert" hidden></p>
         </div>
         <div class="field">
           <label class="field__label" for="person-name">Nombre completo</label>
           <input id="person-name" class="field__input" name="name" type="text" required maxlength="80"
-                 autocomplete="off" placeholder="Juan Pérez">
+                 autocomplete="off" placeholder="Juan Pérez" aria-describedby="person-name-error">
+          <p id="person-name-error" class="field__error" role="alert" hidden></p>
         </div>
         <div class="field">
           <label class="field__label" for="person-role">Cargo</label>
           <input id="person-role" class="field__input" name="role" type="text" required maxlength="60"
-                 autocomplete="off" placeholder="Mecánico, Ventas, Almacén…">
+                 autocomplete="off" placeholder="Mecánico, Ventas, Almacén…" aria-describedby="person-role-error">
+          <p id="person-role-error" class="field__error" role="alert" hidden></p>
         </div>
         <label class="switch">
           <input id="person-active" name="active" type="checkbox" checked>

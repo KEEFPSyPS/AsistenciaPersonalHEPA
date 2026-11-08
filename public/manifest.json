@@ -63,12 +63,6 @@
       "short_name": "Salida",
       "url": "/?check=SALIDA",
       "description": "Abre el kiosco con el check de salida"
-    },
-    {
-      "name": "Administración",
-      "short_name": "Admin",
-      "url": "/?view=login",
-      "description": "Abre el acceso de administración"
     }
   ],
   "prefer_related_applications": false

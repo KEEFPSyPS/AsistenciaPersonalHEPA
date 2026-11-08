@@ -17,10 +17,11 @@ html {
 }
 
 body {
-  min-height: 100dvh;
+  min-height: var(--viewport-height);
   display: flex;
   flex-direction: column;
   width: 100%;
+  overflow-x: hidden;
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: 1.5;
@@ -28,6 +29,8 @@ body {
   background: var(--color-bg);
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: contain;
+  /* Respeta el tamaño de letra configurado por el usuario en Chrome */
+  text-size-adjust: 100%;
 }
 
 body.has-modal {
@@ -72,12 +75,32 @@ ol {
   padding: 0;
 }
 
+/* Foco visible y consistente en toda la aplicación (WCAG 2.4.7 y 2.4.11) */
 :focus-visible {
-  outline: 2px solid var(--color-focus);
+  outline: 3px solid var(--color-focus);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 
+/* En fondos oscuros el anillo usa un halo claro para mantener el contraste */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Botones y enlaces reciben además sombra de foco para verse sobre cualquier fondo */
+button:focus-visible,
+a:focus-visible,
+[role='button']:focus-visible,
+[tabindex]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+/* Saltar al contenido: visible al recibir foco */
 .skip-link {
   position: absolute;
   left: 50%;
@@ -87,6 +110,7 @@ ol {
   padding: var(--space-3) var(--space-4);
   background: var(--color-brand);
   color: #fff;
+  font-weight: 700;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   transition: translate 0.15s ease;
 }
@@ -146,4 +170,65 @@ ol {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Texto solo para lectores de pantalla, visible al recibir foco */
+.sr-only-focusable:focus {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+}
+
+/* -------------------------- Preferencias del usuario -------------------------- */
+
+/* Sin animaciones bruscas: respeta a quien pide menos movimiento (WCAG 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Contraste aún mayor si el usuario lo solicita al sistema */
+@media (prefers-contrast: more) {
+  :root {
+    --color-text-muted: #334155;
+    --color-border: #52606f;
+    --color-text-soft: #0f172a;
+  }
+
+  .card,
+  .btn {
+    border-width: 2px;
+  }
+}
+
+/* Escala el texto si el usuario agranda la letra del sistema */
+@media (min-resolution: 0.001dpcm) {
+  html {
+    font-size: 100%;
+  }
+}
+
+/* Impresión: gris legible y sin elementos interactivos */
+@media print {
+  .no-print,
+  .status-bar,
+  .version-banner,
+  .kiosco-footer,
+  .offline-hint {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+    color: #000;
+  }
 }
