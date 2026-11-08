@@ -1,0 +1,16 @@
+/**
+ * Sistema de Control de Asistencia HEPA - hoja de estilos principal.
+ *
+ * Estructura:
+ *   tokens.css       variables de diseño, tema claro/oscuro
+ *   base.css         reset, tipografía y utilidades
+ *   components.css   botones, campos, tarjetas, modales, listas
+ *   views.css        rejillas y vistas específicas (kiosco, admin)
+ *
+ * Regla: mobile-first, unidades relativas y `clamp()` para que nada se
+ * desborde entre 320 px y pantallas grandes, sin zoom manual.
+ */
+@import './tokens.css';
+@import './base.css';
+@import './components.css';
+@import './views.css';

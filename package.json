@@ -1,0 +1,23 @@
+{
+  "name": "asistencia-hepa",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Sistema de Control de Asistencia HEPA",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "firebase": "^11.9.0",
+    "html5-qrcode": "^2.3.8",
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4",
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  }
+}

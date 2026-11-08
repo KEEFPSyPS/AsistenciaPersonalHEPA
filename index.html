@@ -1,1732 +1,305 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-MX">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Asistencia HEPA</title>
-
-    <!-- Configuración PWA (Modo App Nativa) -->
-    <link rel="manifest" href="manifest.json">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="apple-touch-icon" href="img/logoAppHepa.png">
-    
-    <!-- TAILWIND CSS via CDN con configuración personalizada -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        hepa: {
-                            primary: '#0a1628',
-                            'primary-light': '#1a2a4a',
-                            'primary-mid': '#2a4a7a',
-                            accent: '#3b82f6',
-                            'accent-hover': '#2563eb',
-                            'accent-light': '#dbeafe',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
-
-    <!-- Preconnect a CDNs críticos para carga rápida -->
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
-    <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-    <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
-    <link rel="dns-prefetch" href="https://unpkg.com">
-    <link rel="dns-prefetch" href="https://www.gstatic.com">
-
-    <!-- FontAwesome para iconos (carga asíncrona con fallback) -->
-    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
-    <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
-
-    <!-- Librerías (carga diferida con defer para no bloquear el render) -->
-    <script src="https://unpkg.com/html5-qrcode" defer></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js" defer></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
-
-    <style>
-        /* ============================================================
-           SISTEMA DE DISEÑO INSTITUCIONAL HEPA
-           ============================================================ */
-        :root {
-            --hepa-primary: #0a1628;
-            --hepa-primary-light: #1a2a4a;
-            --hepa-primary-mid: #2a4a7a;
-            --hepa-accent: #3b82f6;
-            --hepa-accent-hover: #2563eb;
-            --hepa-accent-light: #dbeafe;
-            --color-entrada: #3b82f6;
-            --color-entrada-bg: #eff6ff;
-            --color-comida-salida: #f59e0b;
-            --color-comida-salida-bg: #fffbeb;
-            --color-comida-regreso: #10b981;
-            --color-comida-regreso-bg: #ecfdf5;
-            --color-salida: #ef4444;
-            --color-salida-bg: #fef2f2;
-            --bg-primary: #f8fafc;
-            --bg-secondary: #ffffff;
-            --bg-tertiary: #f1f5f9;
-            --text-primary: #0f172a;
-            --text-secondary: #475569;
-            --text-tertiary: #94a3b8;
-            --border-color: #e2e8f0;
-            --border-light: #f1f5f9;
-            --shadow-sm: 0 1px 2px rgba(0,0,0,0.05);
-            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.07), 0 2px 4px -2px rgba(0,0,0,0.05);
-            --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.08), 0 4px 6px -4px rgba(0,0,0,0.04);
-            --shadow-xl: 0 20px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.04);
-            --font-sans: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Roboto', 'Helvetica Neue', Arial, sans-serif;
-            --font-mono: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
-            --radius-sm: 6px;
-            --radius-md: 10px;
-            --radius-lg: 16px;
-            --radius-xl: 20px;
-            --radius-full: 9999px;
-            --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-            --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-            --duration-fast: 150ms;
-            --duration-normal: 250ms;
-            --duration-slow: 350ms;
-            --header-height: 64px;
-            --max-content-width: 480px;
-        }
-
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        html { text-size-adjust: 100%; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; height: 100%; }
-        body {
-            font-family: var(--font-sans);
-            background: linear-gradient(135deg, #f0f4f8 0%, #e2e8f0 100%);
-            color: var(--text-primary);
-            line-height: 1.5;
-            -webkit-font-smoothing: antialiased;
-            -moz-osx-font-smoothing: grayscale;
-            overflow: hidden;
-            height: 100vh;
-            height: 100dvh;
-            display: flex;
-            flex-direction: column;
-        }
-
-        /* Header con altura fija */
-        .app-header {
-            flex-shrink: 0;
-            z-index: 10;
-        }
-
-        /* Main content - ocupa el resto del espacio */
-        .app-content {
-            flex: 1;
-            overflow-y: auto;
-            overflow-x: hidden;
-            -webkit-overflow-scrolling: touch;
-            position: relative;
-            width: 100%;
-            max-width: 480px;
-            margin: 0 auto;
-            background: #ffffff;
-            box-shadow: 0 -4px 12px rgba(0,0,0,0.05);
-        }
-
-        .hepa-blue { background: linear-gradient(135deg, var(--hepa-primary) 0%, var(--hepa-primary-light) 100%); }
-        .text-hepa-blue { color: var(--hepa-accent); }
-
-        /* Sistema de vistas */
-        .view { 
-            display: none; 
-            height: 100%; 
-            contain: layout style; 
-        }
-        .view.active { 
-            display: flex; 
-            flex-direction: column; 
-            animation: fadeIn var(--duration-slow) var(--ease-out-expo) forwards; 
-        }
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(12px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        /* Escáner QR */
-        #qr-reader { width: 100%; border-radius: var(--radius-md); overflow: hidden; border: none !important; background: var(--bg-tertiary); }
-        #qr-reader img { display: none; }
-        #qr-reader__scan_region { background: white; min-height: 200px; }
-        #qr-reader__dashboard { padding: 10px !important; background: var(--bg-tertiary); }
-        #qr-reader button {
-            background: var(--hepa-accent); color: white; padding: 8px 16px;
-            border-radius: var(--radius-sm); border: none; font-weight: 600;
-            cursor: pointer; margin-top: 10px; font-family: var(--font-sans); font-size: 13px;
-            transition: background var(--duration-fast) var(--ease-in-out);
-        }
-        #qr-reader button:hover { background: var(--hepa-accent-hover); }
-
-        /* Toast / Notificaciones */
-        #toast {
-            position: fixed; z-index: 9999; left: 50%; bottom: 24px;
-            transform: translateX(-50%) translateY(20px);
-            min-width: 280px; max-width: 90%; padding: 14px 20px;
-            border-radius: var(--radius-md); font-size: 14px; font-weight: 600;
-            text-align: center; color: #fff; box-shadow: var(--shadow-lg);
-            opacity: 0; visibility: hidden;
-            transition: all var(--duration-normal) var(--ease-out-expo);
-            pointer-events: none; will-change: transform, opacity;
-        }
-        #toast.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
-        #toast.success { background: linear-gradient(135deg, #059669, #10b981); }
-        #toast.error { background: linear-gradient(135deg, #dc2626, #ef4444); }
-
-        /* Scrollbar personalizado */
-        ::-webkit-scrollbar { width: 4px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: var(--radius-full); }
-        ::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); }
-
-        /* Asegurar que los modales se vean correctamente */
-        .modal-overlay {
-            display: none;
-            position: fixed;
-            inset: 0;
-            background: rgba(0,0,0,0.5);
-            z-index: 50;
-            align-items: center;
-            justify-content: center;
-            padding: 1rem;
-        }
-        .modal-overlay.open {
-            display: flex;
-        }
-        .modal-overlay.dark {
-            background: rgba(0,0,0,0.75);
-        }
-
-        /* Responsive: en pantallas grandes centrar la app */
-        @media (min-width: 768px) {
-            body {
-                background: linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 100%);
-            }
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sistema de Control de Asistencia HEPA</title>
+  <meta name="description" content="Registro de asistencia del personal de Refaccionarias HEPA: entrada, comida, regreso y salida con código QR o captura manual.">
+  <meta name="theme-color" content="#0a1628">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="HEPA Asistencia">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/img/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/img/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Saltar al contenido principal</a>
 
-    <!-- BARRA SUPERIOR -->
-    <header class="app-header hepa-blue text-white px-4 py-3 shadow-md flex justify-between items-center">
-        <div class="flex items-center gap-3 cursor-pointer select-none" onclick="triggerSecretLogin()">
-            <div class="bg-white rounded-full p-2 h-10 w-10 flex items-center justify-center flex-shrink-0">
-                <i class="fa-solid fa-car text-hepa-blue text-xl"></i>
-            </div>
-            <div class="min-w-0">
-                <h1 class="font-bold leading-tight tracking-wide text-sm sm:text-base truncate">Refaccionarias HEPA</h1>
-                <p class="text-xs text-blue-200">Control de Asistencia</p>
-            </div>
+  <main id="main" class="app-shell">
+    <!-- ============================= VISTA: KIOSCO ============================= -->
+    <section id="view-kiosco" class="view is-active" aria-labelledby="kiosco-title">
+      <header class="view__header">
+        <img class="brand-logo" src="img/Logo_HEPA.webp" width="112" height="112" alt="Refaccionarias HEPA" decoding="async">
+        <h1 id="kiosco-title" class="view__title">Control de Asistencia</h1>
+        <p class="view__subtitle">Selecciona el tipo de check y escanea tu código QR</p>
+      </header>
+
+      <div class="status-bar" id="connection-status" role="status" aria-live="polite">
+        <span class="status-bar__dot" aria-hidden="true"></span>
+        <span class="status-bar__text">En línea</span>
+      </div>
+
+      <div class="action-grid" id="action-grid"></div>
+
+      <div id="scanner-region" class="scanner" hidden>
+        <div class="scanner__frame"><div id="qr-reader" class="scanner__reader"></div></div>
+        <button type="button" class="btn btn--ghost btn--danger-text" data-action="stop-scanner">Cancelar escaneo</button>
+      </div>
+
+      <div id="scanner-hint" class="scanner-hint">
+        <p>Selecciona un check para activar la cámara</p>
+      </div>
+
+      <div class="kiosco-footer">
+        <button type="button" class="btn btn--ghost" data-action="toggle-manual-entry">¿Falla la cámara? Ingreso manual</button>
+        <form id="manual-entry-form" class="manual-entry" hidden>
+          <label class="field__label" for="manual-code">Código personal</label>
+          <div class="manual-entry__row">
+            <input id="manual-code" class="field__input" name="code" type="text" inputmode="text" autocomplete="off"
+                   spellcheck="false" maxlength="20" placeholder="Ej. HEPA-001" aria-describedby="manual-code-help">
+            <button class="btn btn--primary" type="submit">Registrar</button>
+          </div>
+          <p id="manual-code-help" class="field__help">Escribe el código del gafete y presiona Registrar.</p>
+        </form>
+        <nav class="kiosco-footer__nav">
+          <button type="button" class="link-button" data-action="go-login">Administración</button>
+        </nav>
+      </div>
+    </section>
+
+    <!-- ============================= VISTA: LOGIN ============================= -->
+    <section id="view-login" class="view hidden" aria-labelledby="login-title" aria-hidden="true">
+      <header class="view__header">
+        <img class="brand-logo brand-logo--sm" src="img/Logo_HEPA.webp" width="88" height="88" alt="Refaccionarias HEPA" decoding="async">
+        <h1 id="login-title" class="view__title">Acceso administrador</h1>
+        <p class="view__subtitle">Ingresa con tu correo y contraseña corporativos</p>
+      </header>
+
+      <form id="login-form" class="card form" novalidate>
+        <div class="field">
+          <label class="field__label" for="login-email">Correo electrónico</label>
+          <input id="login-email" class="field__input" name="email" type="email" autocomplete="username"
+                 required inputmode="email" spellcheck="false" placeholder="nombre@hepa.mx">
         </div>
-    </header>
-
-    <!-- ÁREA DE CONTENIDO (Views) -->
-    <main class="app-content">
-
-        <!-- VISTA: SELECCIÓN DE ROL -->
-        <div id="view-role-selection" class="view active">
-            <div class="flex-1 flex flex-col justify-center px-6 py-8">
-                <div class="text-center mb-8">
-                    <img src="img/Logo_HEPA.png" alt="Logo HEPA" class="h-28 sm:h-32 mx-auto mb-6 object-contain drop-shadow-md">
-                    <h2 class="text-2xl font-bold text-gray-800">Bienvenido</h2>
-                    <p class="text-gray-500 text-sm mt-1">Por favor, selecciona tu perfil</p>
-                </div>
-                
-                <div class="space-y-4 px-2">
-                    <button onclick="selectRole('FIJO')" class="w-full bg-white border-2 border-gray-200 text-gray-700 py-5 rounded-xl font-bold shadow-sm transition-all duration-200 hover:border-blue-500 hover:text-blue-600 hover:shadow-md hover:-translate-y-0.5 flex flex-col items-center gap-2 active:scale-[0.98]">
-                        <i class="fa-solid fa-user-tie text-4xl text-hepa-blue"></i>
-                        <span>Personal Fijo</span>
-                    </button>
-                    <button onclick="selectRole('BECARIOS')" class="w-full bg-white border-2 border-gray-200 text-gray-700 py-5 rounded-xl font-bold shadow-sm transition-all duration-200 hover:border-green-500 hover:text-green-600 hover:shadow-md hover:-translate-y-0.5 flex flex-col items-center gap-2 active:scale-[0.98]">
-                        <i class="fa-solid fa-user-graduate text-4xl text-green-500"></i>
-                        <span>Becarios</span>
-                    </button>
-                </div>
-            </div>
+        <div class="field">
+          <label class="field__label" for="login-password">Contraseña</label>
+          <input id="login-password" class="field__input" name="password" type="password"
+                 autocomplete="current-password" required minlength="6" placeholder="Contraseña">
         </div>
+        <button class="btn btn--primary btn--block" type="submit" id="login-submit">Entrar</button>
+        <button class="btn btn--ghost btn--block" type="button" data-action="go-kiosco">Volver al kiosco</button>
+      </form>
+    </section>
 
-        <!-- VISTA: ESCÁNER PRINCIPAL -->
-        <div id="view-scanner" class="view">
-            <div class="relative flex-1 flex flex-col px-5 py-5">
-                <!-- Botón Volver -->
-                <button onclick="showView('role-selection')" class="absolute top-2 left-3 text-gray-400 hover:text-gray-800 z-10 p-2 -ml-1" aria-label="Volver">
-                    <i class="fa-solid fa-arrow-left text-xl"></i>
-                </button>
-                
-                <div class="text-center mb-5 mt-2">
-                    <h2 class="text-2xl font-bold text-gray-800" id="scanner-title">Registro</h2>
-                    <p class="text-gray-500 text-sm">Selecciona acción y escanea QR</p>
-                </div>
-
-                <!-- Botones de Acción -->
-                <div class="grid grid-cols-2 gap-3 mb-5">
-                    <button onclick="selectAction('ENTRADA')" id="btn-ENTRADA" class="action-btn bg-white border-2 border-gray-200 text-gray-700 py-4 rounded-xl font-bold shadow-sm transition-all duration-200 hover:border-blue-500 hover:text-blue-600 flex flex-col items-center gap-2 active:scale-[0.97]">
-                        <i class="fa-solid fa-right-to-bracket text-2xl"></i>
-                        <span class="text-sm">Entrada</span>
-                    </button>
-                    <button onclick="selectAction('COMIDA_SALIDA')" id="btn-COMIDA_SALIDA" class="action-btn bg-white border-2 border-gray-200 text-gray-700 py-4 rounded-xl font-bold shadow-sm transition-all duration-200 hover:border-yellow-500 hover:text-yellow-600 flex flex-col items-center gap-2 active:scale-[0.97]">
-                        <i class="fa-solid fa-utensils text-2xl"></i>
-                        <span class="text-sm">A Comer</span>
-                    </button>
-                    <button onclick="selectAction('COMIDA_REGRESO')" id="btn-COMIDA_REGRESO" class="action-btn bg-white border-2 border-gray-200 text-gray-700 py-4 rounded-xl font-bold shadow-sm transition-all duration-200 hover:border-green-500 hover:text-green-600 flex flex-col items-center gap-2 active:scale-[0.97]">
-                        <i class="fa-solid fa-rotate-left text-2xl"></i>
-                        <span class="text-sm">Regreso</span>
-                    </button>
-                    <button onclick="selectAction('SALIDA')" id="btn-SALIDA" class="action-btn bg-white border-2 border-gray-200 text-gray-700 py-4 rounded-xl font-bold shadow-sm transition-all duration-200 hover:border-red-500 hover:text-red-600 flex flex-col items-center gap-2 active:scale-[0.97]">
-                        <i class="fa-solid fa-right-from-bracket text-2xl"></i>
-                        <span class="text-sm">Salida</span>
-                    </button>
-                </div>
-
-                <!-- Contenedor del Escáner -->
-                <div id="scanner-container" class="hidden flex-col items-center w-full mb-4">
-                    <div class="w-full bg-gray-100 rounded-xl overflow-hidden shadow-inner border-2 border-hepa-blue">
-                        <div id="qr-reader"></div>
-                    </div>
-                    <button onclick="stopScanner()" class="mt-3 text-red-500 font-semibold text-sm hover:underline py-2">
-                        <i class="fa-solid fa-xmark mr-1"></i>Cancelar Escaneo
-                    </button>
-                </div>
-
-                <div id="waiting-action" class="flex-1 flex flex-col items-center justify-center text-gray-400 py-8">
-                    <i class="fa-solid fa-qrcode text-6xl mb-4 opacity-30"></i>
-                    <p class="text-sm text-center px-4">Selecciona un botón arriba para activar la cámara</p>
-                </div>
-
-                <!-- Respaldo Manual -->
-                <div class="mt-auto pt-4 border-t border-gray-100 text-center">
-                    <button onclick="toggleManualEntry()" class="text-sm text-blue-600 font-semibold hover:text-blue-800 transition-colors py-2">
-                        <i class="fa-solid fa-keyboard mr-1"></i>¿Falla la cámara? Ingreso Manual
-                    </button>
-                    <div id="manual-entry" class="hidden mt-3 flex gap-2">
-                        <input type="text" id="manual-id" placeholder="ID del Empleado (Ej. EMP-001)" class="flex-1 border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition">
-                        <button onclick="processManualEntry()" class="bg-blue-600 text-white px-5 rounded-lg font-bold hover:bg-blue-700 transition-colors active:scale-95">OK</button>
-                    </div>
-                </div>
+    <!-- ========================== VISTA: ADMINISTRACIÓN ========================== -->
+    <section id="view-admin" class="view hidden" aria-labelledby="admin-title" aria-hidden="true">
+      <header class="admin-header">
+        <div class="admin-header__top">
+          <div class="admin-header__brand">
+            <img class="brand-logo brand-logo--xs" src="img/Logo_HEPA.webp" width="40" height="40" alt="" decoding="async">
+            <div>
+              <h1 id="admin-title" class="admin-header__title">Administración</h1>
+              <p class="admin-header__user" id="admin-user">—</p>
             </div>
+          </div>
+          <div class="admin-header__actions">
+            <button type="button" class="btn-icon" data-action="toggle-theme" aria-label="Cambiar tema" title="Cambiar tema">Tema</button>
+            <button type="button" class="btn-icon btn-icon--danger" data-action="logout" aria-label="Cerrar sesión" title="Cerrar sesión">Salir</button>
+          </div>
         </div>
 
-        <!-- VISTA: LOGIN ADMIN -->
-        <div id="view-admin-login" class="view">
-            <div class="flex-1 flex flex-col items-center justify-center px-6 py-8">
-                <button onclick="showView('role-selection')" class="self-start text-gray-500 hover:text-gray-800 mb-4 p-2 -ml-2" aria-label="Volver">
-                    <i class="fa-solid fa-arrow-left text-xl"></i>
-                </button>
-                <div class="bg-gray-50 p-8 rounded-2xl shadow-md w-full max-w-xs text-center border border-gray-200">
-                    <i class="fa-solid fa-shield-halved text-4xl text-hepa-blue mb-4"></i>
-                    <h2 class="text-xl font-bold mb-6 text-gray-800">Acceso Administrador</h2>
-                    <input type="email" id="admin-email" placeholder="Correo Administrador" class="w-full border-2 border-gray-300 p-3 rounded-xl mb-3 text-base focus:border-hepa-blue focus:outline-none focus:ring-1 focus:ring-hepa-blue transition" autocomplete="email">
-                    <input type="password" id="admin-password" placeholder="Contraseña" class="w-full border-2 border-gray-300 p-3 rounded-xl mb-5 text-base focus:border-hepa-blue focus:outline-none focus:ring-1 focus:ring-hepa-blue transition" autocomplete="current-password">
-                    <button onclick="loginAdmin()" class="w-full hepa-blue text-white font-bold py-3 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 active:scale-[0.98]">
-                        <i class="fa-solid fa-right-to-bracket mr-2"></i>Ingresar
-                    </button>
-                </div>
+        <div class="tabs" role="tablist" aria-label="Secciones de administración">
+          <button class="tab is-active" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="true" data-tab="logs">Asistencias</button>
+          <button class="tab" role="tab" id="tab-people" aria-controls="panel-people" aria-selected="false" data-tab="people">Personal</button>
+          <button class="tab" role="tab" id="tab-records" aria-controls="panel-records" aria-selected="false" data-tab="records">Registros</button>
+        </div>
+      </header>
+
+      <div id="panel-logs" class="panel" role="tabpanel" aria-labelledby="tab-logs">
+        <div class="card filters">
+          <div class="filters__row">
+            <div class="field">
+              <label class="field__label" for="filter-text">Buscar</label>
+              <input id="filter-text" class="field__input" type="search" placeholder="Nombre o código" autocomplete="off">
             </div>
+            <div class="field">
+              <label class="field__label" for="filter-date-start">Desde</label>
+              <input id="filter-date-start" class="field__input" type="date">
+            </div>
+            <div class="field">
+              <label class="field__label" for="filter-date-end">Hasta</label>
+              <input id="filter-date-end" class="field__input" type="date">
+            </div>
+          </div>
+
+          <fieldset class="filters__group">
+            <legend class="field__label">Tipo de check</legend>
+            <div class="chip-group" id="filter-actions"></div>
+          </fieldset>
+
+          <fieldset class="filters__group">
+            <legend class="field__label">Origen</legend>
+            <div class="chip-group" id="filter-origins"></div>
+          </fieldset>
+
+          <div class="filters__actions">
+            <button type="button" class="btn btn--primary" data-action="apply-filters">Filtrar</button>
+            <button type="button" class="btn btn--ghost" data-action="clear-filters">Limpiar</button>
+            <button type="button" class="btn btn--success" data-action="export-excel">Excel</button>
+            <button type="button" class="btn btn--danger" data-action="export-pdf">PDF</button>
+            <button type="button" class="btn btn--info" data-action="share-logs">Compartir</button>
+          </div>
         </div>
 
-        <!-- VISTA: DASHBOARD ADMIN -->
-        <div id="view-admin-dashboard" class="view">
-            <div class="flex flex-col h-full">
-                <!-- Barra superior del dashboard -->
-                <div class="bg-gray-100 px-3 py-2 flex justify-between items-center border-b border-gray-200 flex-shrink-0">
-                    <button onclick="logoutAdmin()" class="text-gray-600 hover:text-gray-900 p-2 transition-colors" aria-label="Inicio">
-                        <i class="fa-solid fa-house text-lg"></i>
-                    </button>
-                    <div class="flex bg-white rounded-lg shadow-sm p-0.5">
-                        <button onclick="switchAdminTab('logs')" id="tab-logs" class="px-3 py-1.5 rounded-md text-xs font-bold hepa-blue text-white transition-all">Asistencia</button>
-                        <button onclick="switchAdminTab('employees')" id="tab-employees" class="px-3 py-1.5 rounded-md text-xs font-bold text-gray-500 hover:text-gray-700 transition-all">Empleados</button>
-                        <button onclick="switchAdminTab('records')" id="tab-records" class="px-3 py-1.5 rounded-md text-xs font-bold text-gray-500 hover:text-gray-700 transition-all">Registros</button>
-                    </div>
-                    <button onclick="logoutAdmin()" class="text-red-500 hover:text-red-700 p-2 transition-colors" aria-label="Cerrar sesión">
-                        <i class="fa-solid fa-power-off text-lg"></i>
-                    </button>
-                </div>
+        <div class="card list-card">
+          <div class="list-card__head">
+            <h2 class="list-card__title">Registros de asistencia</h2>
+            <p class="list-card__count" id="logs-count" aria-live="polite">—</p>
+          </div>
+          <ul id="logs-container" class="log-list">
+            <li class="list-placeholder">Cargando registros…</li>
+          </ul>
+        </div>
+      </div>
 
-                <!-- Tab Registros -->
-                <div id="admin-logs" class="flex-1 overflow-y-auto bg-gray-50">
-                    <div class="p-4">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="font-bold text-lg text-gray-800">Historial de Asistencia</h3>
-                            <div class="flex gap-2">
-                                <button onclick="exportToExcel()" class="bg-emerald-600 text-white p-2.5 rounded-lg shadow-sm hover:bg-emerald-700 transition-all active:scale-95" title="Exportar Excel" aria-label="Exportar a Excel">
-                                    <i class="fa-solid fa-file-excel"></i>
-                                </button>
-                                <button onclick="exportToPDF()" class="bg-red-600 text-white p-2.5 rounded-lg shadow-sm hover:bg-red-700 transition-all active:scale-95" title="Exportar PDF" aria-label="Exportar a PDF">
-                                    <i class="fa-solid fa-file-pdf"></i>
-                                </button>
-                                <button onclick="shareData()" class="bg-blue-500 text-white p-2.5 rounded-lg shadow-sm hover:bg-blue-600 transition-all active:scale-95" title="Compartir" aria-label="Compartir">
-                                    <i class="fa-solid fa-share-nodes"></i>
-                                </button>
-                            </div>
-                        </div>
-                        
-                        <!-- PANEL DE FILTROS -->
-                        <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-4">
-                            <h4 class="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Filtros de Búsqueda</h4>
-                            
-                            <!-- Buscador Texto -->
-                            <div class="mb-3">
-                                <input type="text" id="filter-text" placeholder="Buscar por Nombre o ID..." class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-hepa-blue focus:ring-1 focus:ring-hepa-blue transition">
-                            </div>
+      <div id="panel-people" class="panel hidden" role="tabpanel" aria-labelledby="tab-people">
+        <div class="panel__head">
+          <h2 class="panel__title">Equipo HEPA</h2>
+          <button type="button" class="btn btn--primary" data-action="add-person">Nuevo</button>
+        </div>
+        <div id="people-container" class="people-grid">
+          <p class="list-placeholder">Cargando personal…</p>
+        </div>
+      </div>
 
-                            <!-- Fechas -->
-                            <div class="grid grid-cols-2 gap-3 mb-3">
-                                <div>
-                                    <label class="text-xs text-gray-400 font-semibold ml-1 block mb-1">Desde:</label>
-                                    <input type="date" id="filter-date-start" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-hepa-blue focus:ring-1 focus:ring-hepa-blue transition">
-                                </div>
-                                <div>
-                                    <label class="text-xs text-gray-400 font-semibold ml-1 block mb-1">Hasta:</label>
-                                    <input type="date" id="filter-date-end" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-hepa-blue focus:ring-1 focus:ring-hepa-blue transition">
-                                </div>
-                            </div>
-
-                            <!-- Checkboxes Acciones -->
-                            <div class="mb-4">
-                                <label class="text-xs text-gray-400 font-semibold ml-1 block mb-2">Mostrar Acciones:</label>
-                                <div class="flex flex-wrap gap-2">
-                                    <label class="flex items-center gap-1.5 text-sm bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-100 transition-colors select-none">
-                                        <input type="checkbox" class="filter-action accent-blue-600" value="ENTRADA" checked> Entrada
-                                    </label>
-                                    <label class="flex items-center gap-1.5 text-sm bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-100 transition-colors select-none">
-                                        <input type="checkbox" class="filter-action accent-yellow-500" value="COMIDA_SALIDA" checked> Salida Comida
-                                    </label>
-                                    <label class="flex items-center gap-1.5 text-sm bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-100 transition-colors select-none">
-                                        <input type="checkbox" class="filter-action accent-green-500" value="COMIDA_REGRESO" checked> Regreso Comida
-                                    </label>
-                                    <label class="flex items-center gap-1.5 text-sm bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-100 transition-colors select-none">
-                                        <input type="checkbox" class="filter-action accent-red-500" value="SALIDA" checked> Salida
-                                    </label>
-                                </div>
-                            </div>
-
-                            <!-- Botones -->
-                            <div class="flex gap-2">
-                                <button onclick="applyFilters()" class="hepa-blue text-white px-4 py-2.5 rounded-lg text-sm font-bold flex-1 shadow-sm hover:shadow-md transition-all active:scale-[0.98]">
-                                    <i class="fa-solid fa-filter mr-1"></i> Filtrar Resultados
-                                </button>
-                                <button onclick="clearFilters()" class="bg-gray-100 text-gray-600 px-4 py-2.5 rounded-lg text-sm font-bold hover:bg-gray-200 transition-all border border-gray-200 active:scale-95" title="Limpiar Filtros" aria-label="Limpiar filtros">
-                                    <i class="fa-solid fa-eraser"></i>
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Lista de registros -->
-                        <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                            <div id="logs-container" class="divide-y divide-gray-100 max-h-[55vh] overflow-y-auto">
-                                <div class="p-6 text-center text-gray-400 text-sm">Cargando registros...</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Tab Empleados -->
-                <div id="admin-employees" class="flex-1 overflow-y-auto bg-gray-50 hidden">
-                    <div class="p-4">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="font-bold text-lg text-gray-800">Equipo HEPA</h3>
-                            <button onclick="prepareAddEmployee()" class="hepa-blue text-white px-4 py-2 rounded-lg shadow-sm text-sm font-bold hover:shadow-md transition-all active:scale-95">
-                                <i class="fa-solid fa-plus mr-1"></i> Nuevo
-                            </button>
-                        </div>
-                        <div id="employees-container" class="space-y-3">
-                            <div class="text-center text-gray-400 text-sm py-8">Cargando empleados...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Tab Registros (Permisos e Incapacidades) -->
-                <div id="admin-records" class="flex-1 overflow-y-auto bg-gray-50 hidden">
-                    <div class="p-4">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="font-bold text-lg text-gray-800">Registros de Personal</h3>
-                            <div class="flex gap-2">
-                                <button onclick="exportRecordsToExcel()" class="bg-emerald-600 text-white p-2.5 rounded-lg shadow-sm hover:bg-emerald-700 transition-all active:scale-95" title="Exportar Excel" aria-label="Exportar a Excel">
-                                    <i class="fa-solid fa-file-excel"></i>
-                                </button>
-                                <button onclick="exportRecordsToPDF()" class="bg-red-600 text-white p-2.5 rounded-lg shadow-sm hover:bg-red-700 transition-all active:scale-95" title="Exportar PDF" aria-label="Exportar a PDF">
-                                    <i class="fa-solid fa-file-pdf"></i>
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Selector de tipo de registro -->
-                        <div class="flex gap-2 mb-4">
-                            <button onclick="switchRecordType('permisos')" id="rec-tab-permisos" class="flex-1 bg-white border-2 border-blue-200 text-blue-700 py-2.5 rounded-xl font-bold text-sm shadow-sm hover:bg-blue-50 transition-all flex items-center justify-center gap-2">
-                                <i class="fa-solid fa-file-pen"></i> Permisos
-                            </button>
-                            <button onclick="switchRecordType('incapacidades')" id="rec-tab-incapacidades" class="flex-1 bg-white border-2 border-red-200 text-red-700 py-2.5 rounded-xl font-bold text-sm shadow-sm hover:bg-red-50 transition-all flex items-center justify-center gap-2">
-                                <i class="fa-solid fa-notes-medical"></i> Incapacidades
-                            </button>
-                        </div>
-
-                        <!-- Panel de Permisos -->
-                        <div id="records-permisos" class="space-y-3">
-                            <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                                <div class="p-3 bg-gradient-to-r from-blue-50 to-blue-100 border-b border-blue-200 flex justify-between items-center">
-                                    <h4 class="font-bold text-sm text-blue-800 flex items-center gap-2">
-                                        <i class="fa-solid fa-file-pen"></i> Permisos / Motivos de Inasistencia
-                                    </h4>
-                                    <button onclick="showAddRecordModal('permiso')" class="bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-700 transition-all active:scale-95 flex items-center gap-1">
-                                        <i class="fa-solid fa-plus"></i> Nuevo
-                                    </button>
-                                </div>
-                                <div id="permisos-records-list" class="divide-y divide-gray-100 max-h-[50vh] overflow-y-auto">
-                                    <div class="p-6 text-center text-gray-400 text-sm">Cargando permisos...</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Panel de Incapacidades -->
-                        <div id="records-incapacidades" class="space-y-3 hidden">
-                            <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                                <div class="p-3 bg-gradient-to-r from-red-50 to-red-100 border-b border-red-200 flex justify-between items-center">
-                                    <h4 class="font-bold text-sm text-red-800 flex items-center gap-2">
-                                        <i class="fa-solid fa-notes-medical"></i> Incapacidades
-                                    </h4>
-                                    <button onclick="showAddRecordModal('incapacidad')" class="bg-red-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-red-700 transition-all active:scale-95 flex items-center gap-1">
-                                        <i class="fa-solid fa-plus"></i> Nueva
-                                    </button>
-                                </div>
-                                <div id="incapacidades-records-list" class="divide-y divide-gray-100 max-h-[50vh] overflow-y-auto">
-                                    <div class="p-6 text-center text-gray-400 text-sm">Cargando incapacidades...</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
+      <div id="panel-records" class="panel hidden" role="tabpanel" aria-labelledby="tab-records">
+        <div class="panel__head">
+          <h2 class="panel__title">Registros de personal</h2>
+          <div class="panel__actions">
+            <button type="button" class="btn btn--success" data-action="export-records-excel">Excel</button>
+            <button type="button" class="btn btn--danger" data-action="export-records-pdf">PDF</button>
+          </div>
         </div>
 
-    </main>
-
-    <!-- MODAL: AGREGAR/EDITAR EMPLEADO -->
-    <div id="modal-add-employee" class="modal-overlay">
-        <div class="bg-white rounded-2xl p-6 w-full max-w-sm shadow-2xl relative animate-[fadeIn_0.2s_ease-out] max-h-[90vh] overflow-y-auto">
-            <button onclick="closeModal('modal-add-employee')" class="absolute top-4 right-4 text-gray-400 hover:text-gray-800 transition-colors p-1" aria-label="Cerrar">
-                <i class="fa-solid fa-xmark text-xl"></i>
-            </button>
-            <h3 id="modal-title" class="text-xl font-bold mb-5 text-gray-800">Nuevo Empleado</h3>
-            <div class="space-y-4">
-                <div>
-                    <label class="text-xs text-gray-500 font-bold block mb-1">ID / Matrícula</label>
-                    <input type="text" id="new-emp-id" placeholder="Ej. HEPA-001" class="w-full border-2 border-gray-200 p-2.5 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition uppercase text-sm">
-                </div>
-                <div>
-                    <label class="text-xs text-gray-500 font-bold block mb-1">Nombre Completo</label>
-                    <input type="text" id="new-emp-name" placeholder="Juan Pérez" class="w-full border-2 border-gray-200 p-2.5 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition text-sm">
-                </div>
-                <div>
-                    <label class="text-xs text-gray-500 font-bold block mb-1">Cargo</label>
-                    <input type="text" id="new-emp-role" placeholder="Mecánico, Ventas, etc." class="w-full border-2 border-gray-200 p-2.5 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition text-sm">
-                </div>
-
-                <!-- PERMISOS / MOTIVOS DE INASISTENCIA -->
-                <div class="border-t border-gray-100 pt-4 mt-2">
-                    <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center gap-2">
-                        <i class="fa-solid fa-file-pen text-blue-500"></i> Permisos / Motivos de Inasistencia
-                    </h4>
-                    <div id="permisos-container" class="space-y-2">
-                        <!-- Los permisos se agregan dinámicamente aquí -->
-                    </div>
-                    <button onclick="addPermisoField()" type="button" class="text-sm text-blue-600 font-semibold hover:text-blue-800 transition-colors mt-2 flex items-center gap-1">
-                        <i class="fa-solid fa-plus-circle"></i> Agregar Permiso
-                    </button>
-                </div>
-
-                <!-- INCAPACIDADES -->
-                <div class="border-t border-gray-100 pt-4 mt-2">
-                    <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center gap-2">
-                        <i class="fa-solid fa-notes-medical text-red-500"></i> Incapacidades
-                    </h4>
-                    <div id="incapacidades-container" class="space-y-2">
-                        <!-- Las incapacidades se agregan dinámicamente aquí -->
-                    </div>
-                    <button onclick="addIncapacidadField()" type="button" class="text-sm text-red-600 font-semibold hover:text-red-800 transition-colors mt-2 flex items-center gap-1">
-                        <i class="fa-solid fa-plus-circle"></i> Agregar Incapacidad
-                    </button>
-                </div>
-
-                <button id="btn-save-employee" onclick="saveEmployee()" class="w-full hepa-blue text-white font-bold py-3 rounded-lg shadow-md mt-2 hover:shadow-lg transition-all active:scale-[0.98]">
-                    Guardar y Generar QR
-                </button>
-            </div>
+        <div class="chip-group chip-group--tabs" id="record-tabs">
+          <button type="button" class="chip is-active" data-action="switch-record" data-record-type="permiso" aria-pressed="true">Permisos</button>
+          <button type="button" class="chip" data-action="switch-record" data-record-type="incapacidad" aria-pressed="false">Incapacidades</button>
         </div>
+
+        <div id="records-permits" class="card list-card">
+          <div class="list-card__head">
+            <h3 class="list-card__title">Permisos / Motivos de inasistencia</h3>
+            <button type="button" class="btn btn--primary btn--sm" data-action="add-record" data-record-type="permiso">Nuevo</button>
+          </div>
+          <ul id="permits-container" class="record-list">
+            <li class="list-placeholder">Cargando permisos…</li>
+          </ul>
+        </div>
+
+        <div id="records-leaves" class="card list-card hidden">
+          <div class="list-card__head">
+            <h3 class="list-card__title">Incapacidades</h3>
+            <button type="button" class="btn btn--danger btn--sm" data-action="add-record" data-record-type="incapacidad">Nueva</button>
+          </div>
+          <ul id="leaves-container" class="record-list">
+            <li class="list-placeholder">Cargando incapacidades…</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== MODAL: ALTA / EDICIÓN DE PERSONA ===================== -->
+  <div id="modal-person" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-person-title">
+    <div class="modal">
+      <button type="button" class="modal__close btn-icon" data-action="close-modal" aria-label="Cerrar">Cerrar</button>
+      <h2 id="modal-person-title" class="modal__title">Nueva persona</h2>
+      <form id="person-form" class="form" novalidate>
+        <div class="field">
+          <label class="field__label" for="person-code">Código personal</label>
+          <input id="person-code" class="field__input mono" name="code" type="text" required maxlength="20"
+                 autocomplete="off" spellcheck="false" placeholder="HEPA-001" aria-describedby="person-code-help">
+          <p id="person-code-help" class="field__help">Es el código del gafete y del QR. De 2 a 20 caracteres: letras, números o guiones.</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="person-name">Nombre completo</label>
+          <input id="person-name" class="field__input" name="name" type="text" required maxlength="80"
+                 autocomplete="off" placeholder="Juan Pérez">
+        </div>
+        <div class="field">
+          <label class="field__label" for="person-role">Cargo</label>
+          <input id="person-role" class="field__input" name="role" type="text" required maxlength="60"
+                 autocomplete="off" placeholder="Mecánico, Ventas, Almacén…">
+        </div>
+        <label class="switch">
+          <input id="person-active" name="active" type="checkbox" checked>
+          <span>Persona activa (puede registrar asistencia)</span>
+        </label>
+        <button class="btn btn--primary btn--block" type="submit" id="person-submit">Guardar</button>
+      </form>
     </div>
+  </div>
 
-    <!-- MODAL: AGREGAR/EDITAR PERMISO O INCAPACIDAD -->
-    <div id="modal-add-record" class="modal-overlay">
-        <div class="bg-white rounded-2xl p-6 w-full max-w-sm shadow-2xl relative animate-[fadeIn_0.2s_ease-out]">
-            <button onclick="closeModal('modal-add-record')" class="absolute top-4 right-4 text-gray-400 hover:text-gray-800 transition-colors p-1" aria-label="Cerrar">
-                <i class="fa-solid fa-xmark text-xl"></i>
-            </button>
-            <h3 id="modal-record-title" class="text-xl font-bold mb-5 text-gray-800">Nuevo Registro</h3>
-            <div id="modal-record-body" class="space-y-4">
-                <!-- Se rellena dinámicamente -->
-            </div>
+  <!-- ===================== MODAL: ALTA DE PERMISO / INCAPACIDAD ===================== -->
+  <div id="modal-record" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-record-title">
+    <div class="modal">
+      <button type="button" class="modal__close btn-icon" data-action="close-modal" aria-label="Cerrar">Cerrar</button>
+      <h2 id="modal-record-title" class="modal__title">Nuevo registro</h2>
+      <form id="record-form" class="form" novalidate>
+        <div class="field">
+          <label class="field__label" for="record-person">Persona</label>
+          <select id="record-person" class="field__input" name="personId" required>
+            <option value="">Seleccionar persona…</option>
+          </select>
         </div>
-    </div>
-
-    <!-- MODAL: VER CÓDIGO QR -->
-    <div id="modal-view-qr" class="modal-overlay dark">
-        <div class="bg-white rounded-2xl p-6 w-full max-w-xs shadow-2xl relative text-center animate-[fadeIn_0.2s_ease-out]">
-            <button onclick="closeModal('modal-view-qr')" class="absolute top-4 right-4 text-gray-400 hover:text-gray-800 transition-colors p-1" aria-label="Cerrar">
-                <i class="fa-solid fa-xmark text-xl"></i>
-            </button>
-            <h3 class="text-lg font-bold text-gray-800 mb-1" id="qr-emp-name">Nombre</h3>
-            <p class="text-sm text-gray-500 mb-4" id="qr-emp-id">ID</p>
-            <div id="qr-code-canvas" class="flex justify-center bg-gray-100 p-4 rounded-xl border-2 border-dashed border-gray-300"></div>
-            <p class="text-xs text-gray-400 mt-4">Imprime este código para el empleado.</p>
+        <div class="field" data-record-field="permiso">
+          <label class="field__label" for="record-motivo">Motivo del permiso</label>
+          <input id="record-motivo" class="field__input" name="motivo" type="text" maxlength="120"
+                 placeholder="Cita médica, asunto personal…">
         </div>
+        <div class="field" data-record-field="permiso">
+          <label class="field__label" for="record-fecha">Fecha del permiso</label>
+          <input id="record-fecha" class="field__input" name="fecha" type="date">
+        </div>
+        <div class="field" data-record-field="incapacidad">
+          <label class="field__label" for="record-tipo">Tipo de incapacidad</label>
+          <input id="record-tipo" class="field__input" name="tipo" type="text" maxlength="60"
+                 placeholder="Enfermedad, accidente, cirugía…">
+        </div>
+        <div class="field-row" data-record-field="incapacidad">
+          <div class="field">
+            <label class="field__label" for="record-inicio">Fecha inicio</label>
+            <input id="record-inicio" class="field__input" name="inicio" type="date">
+          </div>
+          <div class="field">
+            <label class="field__label" for="record-fin">Fecha fin</label>
+            <input id="record-fin" class="field__input" name="fin" type="date">
+          </div>
+        </div>
+        <button class="btn btn--primary btn--block" type="submit" id="record-submit">Guardar</button>
+      </form>
     </div>
-
-    <!-- Notificaciones UI -->
-    <div id="toast">Mensaje</div>
-
-    <!-- ================= LOGICA JAVASCRIPT & FIREBASE ================= -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken, signInWithEmailAndPassword, signOut, setPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, addDoc, doc, deleteDoc, onSnapshot, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-        // Configuración de entorno y Firebase
-        const firebaseConfig = {
-            apiKey: "AIzaSyDIGy-ScMQyta3prPdUnId7nTGa3fQxwCQ",
-            authDomain: "asistenciabecarioshepa.firebaseapp.com",
-            projectId: "asistenciabecarioshepa",
-            storageBucket: "asistenciabecarioshepa.firebasestorage.app",
-            messagingSenderId: "179769905326",
-            appId: "1:179769905326:web:652673b26c97e782539d3f"
-        };
-
-        // Initialize Firebase
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const appId = firebaseConfig.appId;
-
-        // Rutas estrictas solicitadas
-        const employeesPath = `artifacts/${appId}/public/data/hepa_employees`;
-        const logsPath = `artifacts/${appId}/public/data/hepa_logs`;
-
-        // Variables de estado
-        let currentUser = null;
-        let employeesData = [];
-        let editingEmployeeId = null;
-        let logsData = [];
-        let currentFilteredLogs = null;
-        let currentAction = null;
-        let html5QrcodeScanner = null;
-        let unsubscribeLogs = null;
-
-        // Inicialización de Autenticación
-        async function initAuth() {
-            try {
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-            } catch (error) {
-                console.error("Auth error:", error);
-                window.showToast("Error de conexión a la base de datos", "error");
-            }
-        }
-
-        // Listener de Autenticación y Carga de Datos
-        onAuthStateChanged(auth, (user) => {
-            currentUser = user;
-            if (user) {
-                loadFirebaseData();
-            }
-        });
-
-        function loadFirebaseData() {
-            if (!currentUser) return;
-            const empRef = collection(db, employeesPath);
-            onSnapshot(empRef, (snapshot) => {
-                employeesData = snapshot.docs.map(doc => ({ firebaseId: doc.id, ...doc.data() }));
-                window.renderEmployees();
-            }, (error) => console.error("Error employees:", error));
-        }
-
-        function subscribeToLogs() {
-            if (unsubscribeLogs) return;
-            const logRef = collection(db, logsPath);
-            unsubscribeLogs = onSnapshot(logRef, (snapshot) => {
-                logsData = snapshot.docs.map(doc => {
-                    const data = doc.data();
-                    const timestamp = data.serverTimestamp ? data.serverTimestamp.toMillis() : (data.timestamp || Date.now());
-                    return { firebaseId: doc.id, ...data, timestamp };
-                });
-                logsData.sort((a, b) => b.timestamp - a.timestamp);
-                window.applyFilters();
-            }, (error) => console.error("Error logs:", error));
-        }
-
-        function unsubscribeFromLogs() {
-            if (unsubscribeLogs) unsubscribeLogs();
-            unsubscribeLogs = null;
-            logsData = [];
-            currentFilteredLogs = null;
-            window.renderLogs([]);
-        }
-
-        function escapeHtml(text) {
-            if (!text) return text;
-            const map = {
-                '&': '\x26amp;',
-                '<': '\x26lt;',
-                '>': '\x26gt;',
-                '"': '\x26quot;',
-                "'": '\x26#039;'
-            };
-            return text.toString().replace(/[&<>"']/g, function(m) { return map[m]; });
-        }
-
-        // --- FUNCIONES EXPUESTAS A WINDOW ---
-
-        window.showToast = (msg, type = 'success') => {
-            const toast = document.getElementById("toast");
-            toast.className = `show ${type}`;
-            toast.innerText = msg;
-            setTimeout(() => { toast.className = toast.className.replace("show", ""); }, 3000);
-        };
-
-        window.showView = (viewId) => {
-            document.querySelectorAll('.view').forEach(v => {
-                v.classList.remove('active');
-                v.classList.add('hidden');
-            });
-            
-            const target = document.getElementById(`view-${viewId}`);
-            if (target) {
-                target.classList.remove('hidden');
-                target.classList.add('active');
-            }
-
-            if (viewId === 'role-selection') {
-                window.stopScanner();
-            }
-
-            if (viewId === 'scanner') {
-                document.getElementById('admin-email').value = '';
-                document.getElementById('admin-password').value = '';
-                window.stopScanner();
-                currentAction = null;
-                updateActionUI();
-            }
-        };
-
-        // --- ACCESO SECRETO ADMIN (5 Clics en el logo) ---
-        let secretClicks = 0;
-        let secretTimer = null;
-        window.triggerSecretLogin = () => {
-            secretClicks++;
-            clearTimeout(secretTimer);
-            secretTimer = setTimeout(() => { secretClicks = 0; }, 2000);
-            if (secretClicks === 5) {
-                secretClicks = 0;
-                window.showView('admin-login');
-            }
-        };
-
-        // --- SELECCIÓN DE ROL ---
-        window.selectRole = (role) => {
-            const lunchBtns = ['btn-COMIDA_SALIDA', 'btn-COMIDA_REGRESO'];
-            
-            if (role === 'FIJO') {
-                lunchBtns.forEach(id => document.getElementById(id).classList.add('hidden'));
-                document.getElementById('scanner-title').innerText = "Personal Fijo";
-            } else {
-                lunchBtns.forEach(id => document.getElementById(id).classList.remove('hidden'));
-                document.getElementById('scanner-title').innerText = "Becarios";
-            }
-            
-            window.showView('scanner');
-        };
-
-        // --- LÓGICA DEL ESCÁNER ---
-        window.selectAction = (action) => {
-            currentAction = action;
-            updateActionUI();
-            startScanner();
-        };
-
-        function updateActionUI() {
-            ['ENTRADA', 'COMIDA_SALIDA', 'COMIDA_REGRESO', 'SALIDA'].forEach(act => {
-                const btn = document.getElementById(`btn-${act}`);
-                btn.classList.remove('border-blue-500', 'border-yellow-500', 'border-green-500', 'border-red-500', 'bg-gray-50', 'scale-95');
-            });
-            
-            document.getElementById('waiting-action').classList.toggle('hidden', currentAction !== null);
-            document.getElementById('scanner-container').classList.toggle('hidden', currentAction === null);
-
-            if (currentAction) {
-                const activeBtn = document.getElementById(`btn-${currentAction}`);
-                activeBtn.classList.add('scale-95', 'bg-gray-50');
-                if(currentAction === 'ENTRADA') activeBtn.classList.add('border-blue-500');
-                if(currentAction === 'COMIDA_SALIDA') activeBtn.classList.add('border-yellow-500');
-                if(currentAction === 'COMIDA_REGRESO') activeBtn.classList.add('border-green-500');
-                if(currentAction === 'SALIDA') activeBtn.classList.add('border-red-500');
-            }
-        }
-
-        function startScanner() {
-            if (html5QrcodeScanner) window.stopScanner();
-            
-            html5QrcodeScanner = new Html5Qrcode("qr-reader");
-            
-            const config = { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1.0 };
-            
-            html5QrcodeScanner.start({ facingMode: "environment" }, config, onScanSuccess)
-            .catch(err => {
-                console.warn("No se pudo iniciar la cámara automáticamente", err);
-                window.showToast("Cámara no detectada. Usa el ingreso manual.", "error");
-                window.stopScanner();
-                document.getElementById('manual-entry').classList.remove('hidden');
-            });
-        }
-
-        window.stopScanner = () => {
-            if (html5QrcodeScanner && html5QrcodeScanner.isScanning) {
-                html5QrcodeScanner.stop().catch(console.error);
-            }
-            document.getElementById('scanner-container').classList.add('hidden');
-            document.getElementById('waiting-action').classList.remove('hidden');
-            currentAction = null;
-            updateActionUI();
-        };
-
-        function onScanSuccess(decodedText) {
-            if (html5QrcodeScanner && html5QrcodeScanner.isScanning) {
-                html5QrcodeScanner.stop().catch(console.error);
-            }
-            document.getElementById('scanner-container').classList.add('hidden');
-            document.getElementById('waiting-action').classList.remove('hidden');
-            processAttendance(decodedText);
-        }
-
-        window.toggleManualEntry = () => {
-            const container = document.getElementById('manual-entry');
-            container.classList.toggle('hidden');
-        };
-
-        window.processManualEntry = () => {
-            const idInput = document.getElementById('manual-id').value.trim().toUpperCase();
-            if (!idInput) return;
-            if (!currentAction) {
-                window.showToast("Selecciona una acción (Entrada/Salida) primero", "error");
-                return;
-            }
-            processAttendance(idInput);
-            document.getElementById('manual-id').value = '';
-        };
-
-        async function processAttendance(empId) {
-            if (!currentUser) { window.showToast("Sistema desconectado", "error"); return; }
-            
-            const employee = employeesData.find(e => e.id.toUpperCase() === empId.toUpperCase());
-            if (!employee) {
-                window.showToast(`ID no registrado: ${empId}`, "error");
-                currentAction = null; updateActionUI();
-                return;
-            }
-
-            try {
-                const logData = {
-                    employeeId: employee.id,
-                    employeeName: employee.name,
-                    employeeRole: employee.role,
-                    action: currentAction,
-                    timestamp: Date.now(),
-                    serverTimestamp: serverTimestamp(),
-                    dateString: new Date().toLocaleDateString('es-MX'),
-                    timeString: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
-                };
-
-                await addDoc(collection(db, logsPath), logData);
-                
-                let actionText = "";
-                if(currentAction === 'ENTRADA') actionText = "Entrada registrada";
-                if(currentAction === 'COMIDA_SALIDA') actionText = "Salida a comer";
-                if(currentAction === 'COMIDA_REGRESO') actionText = "Regreso de comida";
-                if(currentAction === 'SALIDA') actionText = "Salida final registrada";
-
-                window.showToast(`✅ ${actionText} - ${employee.name}`);
-                
-                setTimeout(() => {
-                    window.location.reload();
-                }, 1500);
-
-            } catch (error) {
-                console.error("Error guardando registro", error);
-                window.showToast("Error al guardar el registro", "error");
-            }
-        }
-
-        // --- LÓGICA DE ADMINISTRADOR ---
-        window.loginAdmin = async () => {
-            const email = document.getElementById('admin-email').value;
-            const password = document.getElementById('admin-password').value;
-
-            if (!email || !password) {
-                window.showToast("Ingresa correo y contraseña", "error");
-                return;
-            }
-
-            try {
-                await setPersistence(auth, browserSessionPersistence);
-                await signInWithEmailAndPassword(auth, email, password);
-                
-                document.getElementById('admin-email').value = '';
-                document.getElementById('admin-password').value = '';
-
-                subscribeToLogs();
-                window.showView('admin-dashboard');
-            } catch (error) {
-                console.error("Login error:", error);
-                window.showToast("Credenciales incorrectas", "error");
-            }
-        };
-
-        window.logoutAdmin = async () => {
-            unsubscribeFromLogs();
-            await signOut(auth);
-            await signInAnonymously(auth);
-            window.showView('role-selection');
-        };
-
-        window.switchAdminTab = (tab) => {
-            document.getElementById('admin-logs').classList.add('hidden');
-            document.getElementById('admin-employees').classList.add('hidden');
-            document.getElementById('admin-records').classList.add('hidden');
-            document.getElementById(`admin-${tab}`).classList.remove('hidden');
-
-            document.getElementById('tab-logs').className = "px-3 py-1.5 rounded-md text-xs font-bold text-gray-500 hover:text-gray-700 transition-all";
-            document.getElementById('tab-employees').className = "px-3 py-1.5 rounded-md text-xs font-bold text-gray-500 hover:text-gray-700 transition-all";
-            document.getElementById('tab-records').className = "px-3 py-1.5 rounded-md text-xs font-bold text-gray-500 hover:text-gray-700 transition-all";
-            
-            document.getElementById(`tab-${tab}`).className = "px-3 py-1.5 rounded-md text-xs font-bold hepa-blue text-white transition-all";
-
-            // Renderizar registros al cambiar a la pestaña
-            if (tab === 'records') {
-                renderRecordsList();
-            }
-        };
-
-        // --- LÓGICA DE FILTROS ---
-        window.applyFilters = () => {
-            const text = document.getElementById('filter-text').value.toLowerCase();
-            const dateStartVal = document.getElementById('filter-date-start').value;
-            const dateEndVal = document.getElementById('filter-date-end').value;
-            const selectedActions = Array.from(document.querySelectorAll('.filter-action:checked')).map(cb => cb.value);
-
-            currentFilteredLogs = logsData.filter(log => {
-                const matchText = log.employeeName.toLowerCase().includes(text) || log.employeeId.toLowerCase().includes(text);
-                const matchAction = selectedActions.includes(log.action);
-
-                let matchDate = true;
-                if (dateStartVal || dateEndVal) {
-                    const logDate = new Date(log.timestamp);
-                    logDate.setHours(0,0,0,0);
-                    
-                    if (dateStartVal) {
-                        const [y, m, d] = dateStartVal.split('-').map(Number);
-                        const startDate = new Date(y, m-1, d);
-                        if (logDate < startDate) matchDate = false;
-                    }
-                    if (dateEndVal && matchDate) {
-                        const [y, m, d] = dateEndVal.split('-').map(Number);
-                        const endDate = new Date(y, m-1, d);
-                        if (logDate > endDate) matchDate = false;
-                    }
-                }
-
-                return matchText && matchAction && matchDate;
-            });
-
-            window.renderLogs(currentFilteredLogs);
-        };
-
-        window.clearFilters = () => {
-            document.getElementById('filter-text').value = '';
-            document.getElementById('filter-date-start').value = '';
-            document.getElementById('filter-date-end').value = '';
-            document.querySelectorAll('.filter-action').forEach(cb => cb.checked = true);
-            window.applyFilters();
-        };
-
-        // --- RENDERIZADO ---
-        function getEmployeePermisosInfo(empId) {
-            const emp = employeesData.find(e => e.id === empId);
-            if (!emp) return '';
-            let info = [];
-            if (emp.permisos && emp.permisos.length > 0) {
-                emp.permisos.forEach(p => {
-                    if (p.motivo) info.push(`Permiso: ${p.motivo}${p.fecha ? ' (' + formatDateShort(p.fecha) + ')' : ''}`);
-                });
-            }
-            if (emp.incapacidades && emp.incapacidades.length > 0) {
-                emp.incapacidades.forEach(inc => {
-                    if (inc.inicio && inc.fin) info.push(`Incapacidad: ${inc.tipo || 'N/A'} ${formatDateShort(inc.inicio)}-${formatDateShort(inc.fin)}`);
-                });
-            }
-            return info.join(' | ');
-        }
-
-        window.renderLogs = (data = logsData) => {
-            const container = document.getElementById('logs-container');
-            if (!data || data.length === 0) {
-                container.innerHTML = '<div class="p-8 text-center text-gray-400 text-sm flex flex-col items-center"><i class="fa-solid fa-filter-circle-xmark text-3xl mb-2"></i>No se encontraron registros con estos filtros.</div>';
-                return;
-            }
-
-            container.innerHTML = data.map(log => {
-                let iconStr = '<i class="fa-solid fa-circle-check text-gray-400"></i>';
-                let colorClass = 'text-gray-800';
-                
-                if(log.action === 'ENTRADA') { iconStr = '<i class="fa-solid fa-right-to-bracket text-blue-500"></i>'; colorClass = 'text-blue-700'; }
-                if(log.action === 'COMIDA_SALIDA') { iconStr = '<i class="fa-solid fa-utensils text-yellow-500"></i>'; colorClass = 'text-yellow-700'; }
-                if(log.action === 'COMIDA_REGRESO') { iconStr = '<i class="fa-solid fa-rotate-left text-green-500"></i>'; colorClass = 'text-green-700'; }
-                if(log.action === 'SALIDA') { iconStr = '<i class="fa-solid fa-right-from-bracket text-red-500"></i>'; colorClass = 'text-red-700'; }
-
-                const permisosInfo = getEmployeePermisosInfo(log.employeeId);
-
-                return `
-                <div class="p-3 hover:bg-gray-50 transition-colors">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-3 min-w-0">
-                            <div class="bg-gray-100 rounded-full w-8 h-8 flex items-center justify-center flex-shrink-0">
-                                ${iconStr}
-                            </div>
-                            <div class="min-w-0">
-                                <p class="text-sm font-bold text-gray-800 truncate">${escapeHtml(log.employeeName)}</p>
-                                <p class="text-xs text-gray-500 font-mono truncate">${escapeHtml(log.employeeId)} - ${log.action}</p>
-                            </div>
-                        </div>
-                        <div class="flex items-center gap-2 flex-shrink-0">
-                            <div class="text-right">
-                                <p class="text-sm font-bold ${colorClass}">${log.timeString}</p>
-                                <p class="text-xs text-gray-400">${log.dateString}</p>
-                            </div>
-                            <button onclick="deleteLog('${log.firebaseId}')" class="text-gray-300 hover:text-red-500 p-2 transition-colors" title="Eliminar registro" aria-label="Eliminar registro">
-                                <i class="fa-solid fa-trash"></i>
-                            </button>
-                        </div>
-                    </div>
-                    ${permisosInfo ? `<div class="mt-1.5 text-xs text-gray-400 truncate pl-11">${escapeHtml(permisosInfo)}</div>` : ''}
-                </div>`;
-            }).join('');
-        };
-
-        window.renderEmployees = () => {
-            const container = document.getElementById('employees-container');
-            if (employeesData.length === 0) {
-                container.innerHTML = '<div class="text-center text-gray-400 text-sm p-6 bg-white rounded-xl shadow-sm border border-gray-200">No hay empleados registrados.</div>';
-                return;
-            }
-
-            container.innerHTML = employeesData.map(emp => {
-                // Mostrar badges de permisos activos
-                let badgesHtml = '';
-                if (emp.permisos && emp.permisos.length > 0) {
-                    const permisosActivos = emp.permisos.filter(p => p.motivo && p.fecha);
-                    if (permisosActivos.length > 0) {
-                        badgesHtml += permisosActivos.map(p => 
-                            `<span class="inline-flex items-center gap-1 text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full border border-blue-200">
-                                <i class="fa-solid fa-file-pen text-[10px]"></i> ${escapeHtml(p.motivo)} ${p.fecha ? formatDateShort(p.fecha) : ''}
-                            </span>`
-                        ).join(' ');
-                    }
-                }
-                if (emp.incapacidades && emp.incapacidades.length > 0) {
-                    const incapActivas = emp.incapacidades.filter(inc => inc.inicio && inc.fin);
-                    if (incapActivas.length > 0) {
-                        badgesHtml += incapActivas.map(inc => 
-                            `<span class="inline-flex items-center gap-1 text-xs bg-red-50 text-red-700 px-2 py-0.5 rounded-full border border-red-200">
-                                <i class="fa-solid fa-notes-medical text-[10px]"></i> ${escapeHtml(inc.tipo || 'Incapacidad')} ${formatDateShort(inc.inicio)}-${formatDateShort(inc.fin)}
-                            </span>`
-                        ).join(' ');
-                    }
-                }
-
-                return `
-                <div class="bg-white p-3 rounded-xl shadow-sm border border-gray-200">
-                    <div class="flex items-center justify-between">
-                        <div class="min-w-0 flex-1">
-                            <p class="font-bold text-gray-800 truncate">${escapeHtml(emp.name)}</p>
-                            <p class="text-xs text-gray-500 truncate">ID: ${escapeHtml(emp.id)} | ${escapeHtml(emp.role)}</p>
-                        </div>
-                        <div class="flex gap-2 flex-shrink-0 ml-2">
-                            <button onclick="viewEmployeeQR('${emp.id}', '${emp.name}')" class="bg-gray-100 text-hepa-blue p-2 rounded-lg hover:bg-gray-200 transition-colors" title="Ver QR" aria-label="Ver QR">
-                                <i class="fa-solid fa-qrcode"></i>
-                            </button>
-                            <button onclick="editEmployee('${emp.firebaseId}')" class="bg-blue-50 text-blue-500 p-2 rounded-lg hover:bg-blue-100 transition-colors" title="Editar" aria-label="Editar empleado">
-                                <i class="fa-solid fa-pen"></i>
-                            </button>
-                            <button onclick="deleteEmployee('${emp.firebaseId}')" class="bg-red-50 text-red-500 p-2 rounded-lg hover:bg-red-100 transition-colors" title="Eliminar" aria-label="Eliminar empleado">
-                                <i class="fa-solid fa-trash"></i>
-                            </button>
-                        </div>
-                    </div>
-                    ${badgesHtml ? `<div class="flex flex-wrap gap-1.5 mt-2">${badgesHtml}</div>` : ''}
-                </div>`;
-            }).join('');
-        };
-
-        function formatDateShort(dateStr) {
-            if (!dateStr) return '';
-            const [y, m, d] = dateStr.split('-');
-            return `${d}/${m}`;
-        }
-
-        // --- GESTIÓN DE EMPLEADOS ---
-        window.openModal = (id) => { 
-            document.getElementById(id).classList.add('open'); 
-        };
-        window.closeModal = (id) => { 
-            document.getElementById(id).classList.remove('open'); 
-        };
-
-        // --- PERMISOS E INCAPACIDADES ---
-        let permisosCount = 0;
-        let incapacidadesCount = 0;
-
-        window.addPermisoField = (motivo = '', fecha = '') => {
-            permisosCount++;
-            const container = document.getElementById('permisos-container');
-            const div = document.createElement('div');
-            div.className = 'flex gap-2 items-start';
-            div.id = `permiso-${permisosCount}`;
-            div.innerHTML = `
-                <div class="flex-1">
-                    <input type="text" class="permiso-motivo w-full border-2 border-gray-200 p-2 rounded-lg text-xs focus:outline-none focus:border-blue-500 transition" placeholder="Motivo del permiso" value="${escapeHtml(motivo)}">
-                </div>
-                <div class="w-36">
-                    <input type="date" class="permiso-fecha w-full border-2 border-gray-200 p-2 rounded-lg text-xs focus:outline-none focus:border-blue-500 transition" value="${fecha}">
-                </div>
-                <button onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 p-2 flex-shrink-0" type="button" aria-label="Eliminar permiso">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            `;
-            container.appendChild(div);
-        };
-
-        window.addIncapacidadField = (fechaInicio = '', fechaFin = '', tipo = '') => {
-            incapacidadesCount++;
-            const container = document.getElementById('incapacidades-container');
-            const div = document.createElement('div');
-            div.className = 'flex gap-2 items-start';
-            div.id = `incapacidad-${incapacidadesCount}`;
-            div.innerHTML = `
-                <div class="w-32">
-                    <input type="date" class="incap-inicio w-full border-2 border-gray-200 p-2 rounded-lg text-xs focus:outline-none focus:border-red-400 transition" value="${fechaInicio}" placeholder="Inicio">
-                </div>
-                <div class="w-32">
-                    <input type="date" class="incap-fin w-full border-2 border-gray-200 p-2 rounded-lg text-xs focus:outline-none focus:border-red-400 transition" value="${fechaFin}" placeholder="Fin">
-                </div>
-                <div class="flex-1">
-                    <input type="text" class="incap-tipo w-full border-2 border-gray-200 p-2 rounded-lg text-xs focus:outline-none focus:border-red-400 transition" placeholder="Tipo (Ej. Enfermedad, Accidente)" value="${escapeHtml(tipo)}">
-                </div>
-                <button onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 p-2 flex-shrink-0" type="button" aria-label="Eliminar incapacidad">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            `;
-            container.appendChild(div);
-        };
-
-        function collectPermisos() {
-            const items = document.querySelectorAll('#permisos-container > div');
-            return Array.from(items).map(div => ({
-                motivo: div.querySelector('.permiso-motivo')?.value || '',
-                fecha: div.querySelector('.permiso-fecha')?.value || ''
-            })).filter(p => p.motivo || p.fecha);
-        }
-
-        function collectIncapacidades() {
-            const items = document.querySelectorAll('#incapacidades-container > div');
-            return Array.from(items).map(div => ({
-                inicio: div.querySelector('.incap-inicio')?.value || '',
-                fin: div.querySelector('.incap-fin')?.value || '',
-                tipo: div.querySelector('.incap-tipo')?.value || ''
-            })).filter(inc => inc.inicio || inc.fin || inc.tipo);
-        }
-
-        function renderPermisosIncapacidades(emp) {
-            // Limpiar contenedores
-            document.getElementById('permisos-container').innerHTML = '';
-            document.getElementById('incapacidades-container').innerHTML = '';
-            permisosCount = 0;
-            incapacidadesCount = 0;
-
-            // Renderizar permisos existentes
-            if (emp.permisos && Array.isArray(emp.permisos)) {
-                emp.permisos.forEach(p => window.addPermisoField(p.motivo, p.fecha));
-            }
-            // Renderizar incapacidades existentes
-            if (emp.incapacidades && Array.isArray(emp.incapacidades)) {
-                emp.incapacidades.forEach(inc => window.addIncapacidadField(inc.inicio, inc.fin, inc.tipo));
-            }
-        }
-
-        window.prepareAddEmployee = () => {
-            editingEmployeeId = null;
-            document.getElementById('new-emp-id').value = '';
-            document.getElementById('new-emp-name').value = '';
-            document.getElementById('new-emp-role').value = '';
-            document.getElementById('permisos-container').innerHTML = '';
-            document.getElementById('incapacidades-container').innerHTML = '';
-            permisosCount = 0;
-            incapacidadesCount = 0;
-            
-            document.getElementById('modal-title').innerText = "Nuevo Empleado";
-            document.getElementById('btn-save-employee').innerText = "Guardar y Generar QR";
-            window.openModal('modal-add-employee');
-        };
-
-        window.editEmployee = (firebaseId) => {
-            const emp = employeesData.find(e => e.firebaseId === firebaseId);
-            if (!emp) return;
-            
-            editingEmployeeId = firebaseId;
-            document.getElementById('new-emp-id').value = emp.id;
-            document.getElementById('new-emp-name').value = emp.name;
-            document.getElementById('new-emp-role').value = emp.role;
-            
-            // Cargar permisos e incapacidades existentes
-            renderPermisosIncapacidades(emp);
-            
-            document.getElementById('modal-title').innerText = "Editar Empleado";
-            document.getElementById('btn-save-employee').innerText = "Actualizar Datos";
-            window.openModal('modal-add-employee');
-        };
-
-        window.saveEmployee = async () => {
-            if (!currentUser) return;
-            const id = document.getElementById('new-emp-id').value.trim().toUpperCase();
-            const name = document.getElementById('new-emp-name').value.trim();
-            const role = document.getElementById('new-emp-role').value.trim();
-
-            if (!id || !name || !role) { window.showToast("Llena todos los campos", "error"); return; }
-            
-            const isDuplicate = employeesData.some(e => e.id === id && e.firebaseId !== editingEmployeeId);
-            if (isDuplicate) { window.showToast("Ese ID ya existe", "error"); return; }
-
-            // Recolectar permisos e incapacidades
-            const permisos = collectPermisos();
-            const incapacidades = collectIncapacidades();
-
-            try {
-                const dataToSave = { id, name, role, permisos, incapacidades };
-                
-                if (editingEmployeeId) {
-                    await updateDoc(doc(db, employeesPath, editingEmployeeId), dataToSave);
-                    window.showToast("Empleado actualizado");
-                } else {
-                    dataToSave.createdAt = Date.now();
-                    await addDoc(collection(db, employeesPath), dataToSave);
-                    window.showToast("Empleado guardado");
-                    window.viewEmployeeQR(id, name);
-                }
-                window.closeModal('modal-add-employee');
-            } catch(e) { console.error(e); window.showToast("Error al guardar", "error"); }
-        };
-
-        window.deleteEmployee = async (firebaseId) => {
-            if (!confirm("¿Estás seguro de eliminar a este empleado? Esta acción no se puede deshacer.")) return;
-            try {
-                await deleteDoc(doc(db, employeesPath, firebaseId));
-                window.showToast("Empleado eliminado");
-            } catch(e) { console.error(e); window.showToast("Error al eliminar", "error"); }
-        };
-
-        window.deleteLog = async (firebaseId) => {
-            if (!confirm("¿Eliminar este registro de asistencia?")) return;
-            try {
-                await deleteDoc(doc(db, logsPath, firebaseId));
-                window.showToast("Registro eliminado");
-            } catch(e) { console.error(e); window.showToast("Error al eliminar", "error"); }
-        };
-
-        // Generador QR
-        let qrcodeInstance = null;
-        window.viewEmployeeQR = (empId, empName) => {
-            document.getElementById('qr-emp-name').innerText = empName;
-            document.getElementById('qr-emp-id').innerText = `ID: ${empId}`;
-            
-            const canvasContainer = document.getElementById('qr-code-canvas');
-            canvasContainer.innerHTML = '';
-            
-            qrcodeInstance = new QRCode(canvasContainer, {
-                text: empId,
-                width: 150,
-                height: 150,
-                colorDark : "#0a1628",
-                colorLight : "#ffffff",
-                correctLevel : QRCode.CorrectLevel.H
-            });
-            
-            window.openModal('modal-view-qr');
-        };
-
-        // --- EXPORTACIÓN ---
-        function getEmployeePermisosExport(empId) {
-            const emp = employeesData.find(e => e.id === empId);
-            if (!emp) return { permisos: '', incapacidades: '' };
-            let permisosStr = '';
-            let incapacidadesStr = '';
-            if (emp.permisos && emp.permisos.length > 0) {
-                permisosStr = emp.permisos.filter(p => p.motivo).map(p => `${p.motivo}${p.fecha ? ' (' + p.fecha + ')' : ''}`).join('; ');
-            }
-            if (emp.incapacidades && emp.incapacidades.length > 0) {
-                incapacidadesStr = emp.incapacidades.filter(inc => inc.inicio && inc.fin).map(inc => `${inc.tipo || 'Incapacidad'} ${inc.inicio} a ${inc.fin}`).join('; ');
-            }
-            return { permisos: permisosStr, incapacidades: incapacidadesStr };
-        }
-
-        function prepareDataForExport() {
-            return (currentFilteredLogs !== null ? currentFilteredLogs : logsData).map(log => {
-                const empInfo = getEmployeePermisosExport(log.employeeId);
-                return [
-                    log.dateString,
-                    log.timeString,
-                    log.employeeId,
-                    log.employeeName,
-                    log.action,
-                    empInfo.permisos,
-                    empInfo.incapacidades
-                ];
-            });
-        }
-
-        window.exportToPDF = () => {
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF();
-            
-            doc.setFontSize(18);
-            doc.text("Refaccionarias HEPA - Reporte de Asistencia", 14, 22);
-            doc.setFontSize(10);
-            doc.text(`Generado: ${new Date().toLocaleString('es-MX')}`, 14, 30);
-
-            doc.autoTable({
-                startY: 35,
-                head: [['Fecha', 'Hora', 'ID', 'Empleado', 'Acción', 'Permisos', 'Incapacidades']],
-                body: prepareDataForExport(),
-                headStyles: { fillColor: [10, 22, 40] },
-                columnStyles: {
-                    5: { cellWidth: 40 },
-                    6: { cellWidth: 40 }
-                }
-            });
-
-            doc.save("HEPA_Asistencia.pdf");
-            window.showToast("PDF Descargado");
-        };
-
-        window.exportToExcel = () => {
-            const data = [['Fecha', 'Hora', 'ID', 'Empleado', 'Acción', 'Permisos', 'Incapacidades'], ...prepareDataForExport()];
-            const ws = XLSX.utils.aoa_to_sheet(data);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, "Asistencias");
-            XLSX.writeFile(wb, "HEPA_Asistencia.xlsx");
-            window.showToast("Excel Descargado");
-        };
-
-        window.shareData = async () => {
-            if (navigator.share) {
-                const dataToShare = currentFilteredLogs !== null ? currentFilteredLogs : logsData;
-                const textSummary = `Resumen HEPA:\nTotal registros: ${dataToShare.length}\nÚltimo registro: ${dataToShare[0]?.employeeName} a las ${dataToShare[0]?.timeString}`;
-                try {
-                    await navigator.share({
-                        title: 'Reporte Asistencia HEPA',
-                        text: textSummary,
-                    });
-                } catch (err) {
-                    console.log("Compartir cancelado o no soportado");
-                }
-            } else {
-                window.showToast("Tu navegador no soporta compartir directamente", "error");
-            }
-        };
-
-        // --- GESTIÓN DE REGISTROS (PERMISOS E INCAPACIDADES) ---
-        let currentRecordType = 'permisos';
-        let editingRecordEmpId = null;
-        let editingRecordIndex = null;
-
-        window.switchRecordType = (type) => {
-            currentRecordType = type;
-            document.getElementById('records-permisos').classList.toggle('hidden', type !== 'permisos');
-            document.getElementById('records-incapacidades').classList.toggle('hidden', type !== 'incapacidades');
-            
-            document.getElementById('rec-tab-permisos').className = type === 'permisos' 
-                ? 'flex-1 bg-blue-600 text-white py-2.5 rounded-xl font-bold text-sm shadow-sm flex items-center justify-center gap-2'
-                : 'flex-1 bg-white border-2 border-blue-200 text-blue-700 py-2.5 rounded-xl font-bold text-sm shadow-sm hover:bg-blue-50 transition-all flex items-center justify-center gap-2';
-            
-            document.getElementById('rec-tab-incapacidades').className = type === 'incapacidades'
-                ? 'flex-1 bg-red-600 text-white py-2.5 rounded-xl font-bold text-sm shadow-sm flex items-center justify-center gap-2'
-                : 'flex-1 bg-white border-2 border-red-200 text-red-700 py-2.5 rounded-xl font-bold text-sm shadow-sm hover:bg-red-50 transition-all flex items-center justify-center gap-2';
-        };
-
-        function renderRecordsList() {
-            renderPermisosList();
-            renderIncapacidadesList();
-        }
-
-        function renderPermisosList() {
-            const container = document.getElementById('permisos-records-list');
-            const allPermisos = [];
-            
-            employeesData.forEach(emp => {
-                if (emp.permisos && Array.isArray(emp.permisos)) {
-                    emp.permisos.forEach((p, idx) => {
-                        if (p.motivo) {
-                            allPermisos.push({ ...p, employeeId: emp.id, employeeName: emp.name, firebaseId: emp.firebaseId, index: idx });
-                        }
-                    });
-                }
-            });
-
-            if (allPermisos.length === 0) {
-                container.innerHTML = '<div class="p-6 text-center text-gray-400 text-sm flex flex-col items-center"><i class="fa-solid fa-file-pen text-3xl mb-2 opacity-40"></i>No hay permisos registrados.</div>';
-                return;
-            }
-
-            container.innerHTML = allPermisos.map(p => `
-                <div class="p-3 hover:bg-gray-50 transition-colors">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-3 min-w-0 flex-1">
-                            <div class="bg-blue-100 rounded-full w-8 h-8 flex items-center justify-center flex-shrink-0">
-                                <i class="fa-solid fa-file-pen text-blue-600 text-sm"></i>
-                            </div>
-                            <div class="min-w-0">
-                                <p class="text-sm font-bold text-gray-800 truncate">${escapeHtml(p.motivo)}</p>
-                                <p class="text-xs text-gray-500 truncate">${escapeHtml(p.employeeName)} (${escapeHtml(p.employeeId)})${p.fecha ? ' · ' + formatDateShort(p.fecha) : ''}</p>
-                            </div>
-                        </div>
-                        <button onclick="deleteRecord('${p.firebaseId}', ${p.index}, 'permiso')" class="text-gray-300 hover:text-red-500 p-2 transition-colors flex-shrink-0" title="Eliminar permiso" aria-label="Eliminar permiso">
-                            <i class="fa-solid fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-            `).join('');
-        }
-
-        function renderIncapacidadesList() {
-            const container = document.getElementById('incapacidades-records-list');
-            const allIncapacidades = [];
-            
-            employeesData.forEach(emp => {
-                if (emp.incapacidades && Array.isArray(emp.incapacidades)) {
-                    emp.incapacidades.forEach((inc, idx) => {
-                        if (inc.inicio && inc.fin) {
-                            allIncapacidades.push({ ...inc, employeeId: emp.id, employeeName: emp.name, firebaseId: emp.firebaseId, index: idx });
-                        }
-                    });
-                }
-            });
-
-            if (allIncapacidades.length === 0) {
-                container.innerHTML = '<div class="p-6 text-center text-gray-400 text-sm flex flex-col items-center"><i class="fa-solid fa-notes-medical text-3xl mb-2 opacity-40"></i>No hay incapacidades registradas.</div>';
-                return;
-            }
-
-            container.innerHTML = allIncapacidades.map(inc => `
-                <div class="p-3 hover:bg-gray-50 transition-colors">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-3 min-w-0 flex-1">
-                            <div class="bg-red-100 rounded-full w-8 h-8 flex items-center justify-center flex-shrink-0">
-                                <i class="fa-solid fa-notes-medical text-red-600 text-sm"></i>
-                            </div>
-                            <div class="min-w-0">
-                                <p class="text-sm font-bold text-gray-800 truncate">${escapeHtml(inc.tipo || 'Incapacidad')}</p>
-                                <p class="text-xs text-gray-500 truncate">${escapeHtml(inc.employeeName)} (${escapeHtml(inc.employeeId)}) · ${formatDateShort(inc.inicio)} - ${formatDateShort(inc.fin)}</p>
-                            </div>
-                        </div>
-                        <button onclick="deleteRecord('${inc.firebaseId}', ${inc.index}, 'incapacidad')" class="text-gray-300 hover:text-red-500 p-2 transition-colors flex-shrink-0" title="Eliminar incapacidad" aria-label="Eliminar incapacidad">
-                            <i class="fa-solid fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-            `).join('');
-        }
-
-        window.showAddRecordModal = (type) => {
-            editingRecordEmpId = null;
-            editingRecordIndex = null;
-            
-            const isPermiso = type === 'permiso';
-            const title = isPermiso ? 'Nuevo Permiso' : 'Nueva Incapacidad';
-            const color = isPermiso ? 'blue' : 'red';
-            const icon = isPermiso ? 'fa-file-pen' : 'fa-notes-medical';
-            
-            // Crear selector de empleados
-            const empOptions = employeesData.map(e => 
-                `<option value="${escapeHtml(e.firebaseId)}">${escapeHtml(e.name)} (${escapeHtml(e.id)})</option>`
-            ).join('');
-
-            let bodyHtml = '';
-            if (isPermiso) {
-                bodyHtml = `
-                    <div>
-                        <label class="text-xs text-gray-500 font-bold block mb-1">Empleado</label>
-                        <select id="record-emp-select" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition">
-                            <option value="">Seleccionar empleado...</option>
-                            ${empOptions}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="text-xs text-gray-500 font-bold block mb-1">Motivo del Permiso</label>
-                        <input type="text" id="record-motivo" placeholder="Ej. Cita médica, Asunto personal..." class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition">
-                    </div>
-                    <div>
-                        <label class="text-xs text-gray-500 font-bold block mb-1">Fecha del Permiso</label>
-                        <input type="date" id="record-fecha" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition">
-                    </div>
-                    <button onclick="saveRecord('permiso')" class="w-full bg-blue-600 text-white font-bold py-3 rounded-lg shadow-md hover:bg-blue-700 transition-all active:scale-[0.98] flex items-center justify-center gap-2">
-                        <i class="fa-solid fa-floppy-disk"></i> Guardar Permiso
-                    </button>
-                `;
-            } else {
-                bodyHtml = `
-                    <div>
-                        <label class="text-xs text-gray-500 font-bold block mb-1">Empleado</label>
-                        <select id="record-emp-select" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition">
-                            <option value="">Seleccionar empleado...</option>
-                            ${empOptions}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="text-xs text-gray-500 font-bold block mb-1">Tipo de Incapacidad</label>
-                        <input type="text" id="record-tipo" placeholder="Ej. Enfermedad, Accidente, Cirugía..." class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition">
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="text-xs text-gray-500 font-bold block mb-1">Fecha Inicio</label>
-                            <input type="date" id="record-inicio" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition">
-                        </div>
-                        <div>
-                            <label class="text-xs text-gray-500 font-bold block mb-1">Fecha Fin</label>
-                            <input type="date" id="record-fin" class="w-full border-2 border-gray-200 p-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition">
-                        </div>
-                    </div>
-                    <button onclick="saveRecord('incapacidad')" class="w-full bg-red-600 text-white font-bold py-3 rounded-lg shadow-md hover:bg-red-700 transition-all active:scale-[0.98] flex items-center justify-center gap-2">
-                        <i class="fa-solid fa-floppy-disk"></i> Guardar Incapacidad
-                    </button>
-                `;
-            }
-
-            document.getElementById('modal-record-title').innerHTML = `<i class="fa-solid ${icon} text-${color}-500 mr-2"></i>${title}`;
-            document.getElementById('modal-record-body').innerHTML = bodyHtml;
-            window.openModal('modal-add-record');
-        };
-
-        window.saveRecord = async (type) => {
-            if (!currentUser) return;
-            
-            const empSelect = document.getElementById('record-emp-select');
-            const firebaseId = empSelect.value;
-            
-            if (!firebaseId) {
-                window.showToast("Selecciona un empleado", "error");
-                return;
-            }
-
-            const emp = employeesData.find(e => e.firebaseId === firebaseId);
-            if (!emp) return;
-
-            try {
-                const permisos = emp.permisos ? [...emp.permisos] : [];
-                const incapacidades = emp.incapacidades ? [...emp.incapacidades] : [];
-
-                if (type === 'permiso') {
-                    const motivo = document.getElementById('record-motivo').value.trim();
-                    const fecha = document.getElementById('record-fecha').value;
-                    if (!motivo) { window.showToast("Ingresa el motivo del permiso", "error"); return; }
-                    
-                    if (editingRecordIndex !== null && editingRecordEmpId === firebaseId) {
-                        permisos[editingRecordIndex] = { motivo, fecha };
-                    } else {
-                        permisos.push({ motivo, fecha });
-                    }
-                } else {
-                    const tipo = document.getElementById('record-tipo').value.trim();
-                    const inicio = document.getElementById('record-inicio').value;
-                    const fin = document.getElementById('record-fin').value;
-                    if (!inicio || !fin) { window.showToast("Ingresa las fechas de inicio y fin", "error"); return; }
-                    
-                    if (editingRecordIndex !== null && editingRecordEmpId === firebaseId) {
-                        incapacidades[editingRecordIndex] = { inicio, fin, tipo };
-                    } else {
-                        incapacidades.push({ inicio, fin, tipo });
-                    }
-                }
-
-                await updateDoc(doc(db, employeesPath, firebaseId), { permisos, incapacidades });
-                window.showToast(type === 'permiso' ? "Permiso guardado" : "Incapacidad guardada");
-                window.closeModal('modal-add-record');
-                renderRecordsList();
-            } catch(e) {
-                console.error(e);
-                window.showToast("Error al guardar", "error");
-            }
-        };
-
-        window.deleteRecord = async (firebaseId, index, type) => {
-            if (!confirm(`¿Eliminar este ${type === 'permiso' ? 'permiso' : 'incapacidad'}?`)) return;
-            
-            const emp = employeesData.find(e => e.firebaseId === firebaseId);
-            if (!emp) return;
-
-            try {
-                const permisos = emp.permisos ? [...emp.permisos] : [];
-                const incapacidades = emp.incapacidades ? [...emp.incapacidades] : [];
-
-                if (type === 'permiso') {
-                    permisos.splice(index, 1);
-                } else {
-                    incapacidades.splice(index, 1);
-                }
-
-                await updateDoc(doc(db, employeesPath, firebaseId), { permisos, incapacidades });
-                window.showToast(type === 'permiso' ? "Permiso eliminado" : "Incapacidad eliminada");
-                renderRecordsList();
-            } catch(e) {
-                console.error(e);
-                window.showToast("Error al eliminar", "error");
-            }
-        };
-
-        // --- EXPORTACIÓN DE REGISTROS (Permisos e Incapacidades) ---
-        function prepareRecordsDataForExport(type) {
-            const data = [];
-            employeesData.forEach(emp => {
-                if (type === 'permisos' && emp.permisos) {
-                    emp.permisos.forEach(p => {
-                        if (p.motivo) {
-                            data.push([emp.id, emp.name, emp.role, p.motivo, p.fecha || '']);
-                        }
-                    });
-                } else if (type === 'incapacidades' && emp.incapacidades) {
-                    emp.incapacidades.forEach(inc => {
-                        if (inc.inicio && inc.fin) {
-                            data.push([emp.id, emp.name, emp.role, inc.tipo || 'Incapacidad', inc.inicio, inc.fin]);
-                        }
-                    });
-                }
-            });
-            return data;
-        }
-
-        window.exportRecordsToExcel = () => {
-            const permisosData = prepareRecordsDataForExport('permisos');
-            const incapacidadesData = prepareRecordsDataForExport('incapacidades');
-            
-            const wb = XLSX.utils.book_new();
-            
-            if (permisosData.length > 0) {
-                const wsPermisos = XLSX.utils.aoa_to_sheet([['ID', 'Empleado', 'Cargo', 'Motivo', 'Fecha'], ...permisosData]);
-                XLSX.utils.book_append_sheet(wb, wsPermisos, "Permisos");
-            }
-            
-            if (incapacidadesData.length > 0) {
-                const wsIncap = XLSX.utils.aoa_to_sheet([['ID', 'Empleado', 'Cargo', 'Tipo', 'Inicio', 'Fin'], ...incapacidadesData]);
-                XLSX.utils.book_append_sheet(wb, wsIncap, "Incapacidades");
-            }
-            
-            if (wb.SheetNames.length === 0) {
-                window.showToast("No hay datos para exportar", "error");
-                return;
-            }
-            
-            XLSX.writeFile(wb, "HEPA_Registros_Personal.xlsx");
-            window.showToast("Excel Descargado");
-        };
-
-        window.exportRecordsToPDF = () => {
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF();
-            
-            doc.setFontSize(18);
-            doc.text("Refaccionarias HEPA - Registros de Personal", 14, 22);
-            doc.setFontSize(10);
-            doc.text(`Generado: ${new Date().toLocaleString('es-MX')}`, 14, 30);
-
-            const permisosData = prepareRecordsDataForExport('permisos');
-            const incapacidadesData = prepareRecordsDataForExport('incapacidades');
-
-            if (permisosData.length > 0) {
-                doc.setFontSize(14);
-                doc.text("Permisos / Motivos de Inasistencia", 14, 42);
-                doc.autoTable({
-                    startY: 48,
-                    head: [['ID', 'Empleado', 'Cargo', 'Motivo', 'Fecha']],
-                    body: permisosData,
-                    headStyles: { fillColor: [59, 130, 246] },
-                });
-            }
-
-            let finalY = doc.lastAutoTable ? doc.lastAutoTable.finalY + 15 : 48;
-            
-            if (incapacidadesData.length > 0) {
-                if (finalY > 250) {
-                    doc.addPage();
-                    finalY = 20;
-                }
-                doc.setFontSize(14);
-                doc.text("Incapacidades", 14, finalY);
-                doc.autoTable({
-                    startY: finalY + 6,
-                    head: [['ID', 'Empleado', 'Cargo', 'Tipo', 'Inicio', 'Fin']],
-                    body: incapacidadesData,
-                    headStyles: { fillColor: [239, 68, 68] },
-                });
-            }
-
-            if (permisosData.length === 0 && incapacidadesData.length === 0) {
-                doc.setFontSize(12);
-                doc.text("No hay registros de personal disponibles.", 14, 42);
-            }
-
-            doc.save("HEPA_Registros_Personal.pdf");
-            window.showToast("PDF Descargado");
-        };
-
-        // Iniciar App
-        initAuth();
-
-        // Registrar Service Worker
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('sw.js')
-                .then((registration) => {
-                    console.log("Service Worker Registrado");
-                    registration.onupdatefound = () => {
-                        const newWorker = registration.installing;
-                        newWorker.onstatechange = () => {
-                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                window.location.reload();
-                            }
-                        };
-                    };
-                });
-
-            let refreshing;
-            navigator.serviceWorker.addEventListener('controllerchange', () => {
-                if (refreshing) return;
-                window.location.reload();
-                refreshing = true;
-            });
-        }
-
-    </script>
+  </div>
+
+  <!-- ===================== MODAL: CÓDIGO QR DE LA PERSONA ===================== -->
+  <div id="modal-qr" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="qr-person-name">
+    <div class="modal modal--narrow modal--center">
+      <button type="button" class="modal__close btn-icon" data-action="close-modal" aria-label="Cerrar">Cerrar</button>
+      <h2 id="qr-person-name" class="modal__title">Nombre</h2>
+      <p id="qr-person-code" class="modal__subtitle mono">—</p>
+      <div id="qr-canvas" class="qr-canvas"></div>
+      <p class="field__help">Imprime este código y entrégalo a la persona.</p>
+    </div>
+  </div>
+
+  <!-- ============================ CONFIRMACIÓN ============================ -->
+  <div id="modal-confirm" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <div class="modal modal--narrow">
+      <h2 id="confirm-title" class="modal__title">Confirmar acción</h2>
+      <p id="confirm-message" class="modal__text">¿Deseas continuar?</p>
+      <div class="modal__actions">
+        <button type="button" class="btn btn--ghost" data-action="confirm-cancel">Cancelar</button>
+        <button type="button" class="btn btn--danger" data-action="confirm-accept" id="confirm-accept">Eliminar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ NOTIFICACIONES ============================ -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

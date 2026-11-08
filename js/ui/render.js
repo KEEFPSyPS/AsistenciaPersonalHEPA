@@ -1,0 +1,85 @@
+/**
+ * Renderizado compartido: avatar de iniciales, etiquetas de check y
+ * tarjetas reutilizables. Sin `onclick` inline: todo se resuelve con
+ * `data-*` y delegación de eventos.
+ */
+import { ACTIONS } from '../config.js';
+import { colorFromString, initialsOf } from '../utils/id.js';
+import { escapeHtml } from '../utils/dom.js';
+import { formatTime, formatDate } from '../utils/format.js';
+import { icon } from './icons.js';
+
+/** Avatar con iniciales y color determinístico (o foto si existe). */
+export function avatarMarkup(person, size = 'md') {
+  const name = person?.name ?? '';
+  const photoUrl = person?.photoUrl ?? '';
+  if (photoUrl) {
+    return `<img class="avatar avatar--${size}" src="${escapeHtml(photoUrl)}" alt="Foto de ${escapeHtml(name)}" loading="lazy">`;
+  }
+  const color = colorFromString(person?.code ?? name);
+  return `<span class="avatar avatar--${size}" style="--avatar-color:${color}" aria-hidden="true">${escapeHtml(initialsOf(name))}</span>`;
+}
+
+/** Etiqueta legible de un check. */
+export function actionLabel(actionId) {
+  return ACTIONS[actionId]?.label ?? actionId ?? '—';
+}
+
+/** Icono de un check. */
+export function actionIcon(actionId) {
+  return icon(ACTIONS[actionId]?.icon ?? 'check', 'icon');
+}
+
+/** Plantilla de una fila de registro de asistencia. */
+export function logRowMarkup(log, { showDelete = true, permitsText = '' } = {}) {
+  const tone = ACTIONS[log.action]?.tone ?? 'neutral';
+  const originLabel = log.origin === 'manual' ? 'Manual' : 'QR';
+  const pending = log.syncStatus === 'pending';
+  return `
+    <li class="log-row" data-action="${escapeHtml(log.action)}">
+      <span class="log-row__icon log-row__icon--${escapeHtml(tone)}">${actionIcon(log.action)}</span>
+      <div class="log-row__main">
+        <p class="log-row__name">${escapeHtml(log.personName)}</p>
+        <p class="log-row__meta">
+          <span class="mono">${escapeHtml(log.personId)}</span>
+          <span class="dot">·</span>${escapeHtml(actionLabel(log.action))}
+          <span class="badge badge--origin">${originLabel}</span>
+          ${pending ? `<span class="badge badge--pending">${icon('sync', 'icon icon--xs')} Pendiente</span>` : ''}
+        </p>
+        ${permitsText ? `<p class="log-row__note">${escapeHtml(permitsText)}</p>` : ''}
+      </div>
+      <div class="log-row__side">
+        <p class="log-row__time">${escapeHtml(formatTime(log.clientTs))}</p>
+        <p class="log-row__date">${escapeHtml(formatDate(log.clientTs))}</p>
+        ${showDelete ? `<button type="button" class="btn-icon btn-icon--danger" data-action="delete-log" data-id="${escapeHtml(log.id)}" aria-label="Eliminar registro de ${escapeHtml(log.personName)}" title="Eliminar registro">${icon('trash', 'icon')}</button>` : ''}
+      </div>
+    </li>`;
+}
+
+/** Plantilla de una tarjeta de persona en el panel de administración. */
+export function personCardMarkup(person) {
+  return `
+    <article class="card person-card" data-person-id="${escapeHtml(person.id)}">
+      <div class="person-card__head">
+        ${avatarMarkup(person, 'md')}
+        <div class="person-card__info">
+          <p class="person-card__name">${escapeHtml(person.name)}</p>
+          <p class="person-card__meta">
+            <span class="mono">${escapeHtml(person.code)}</span>
+            <span class="dot">·</span>${escapeHtml(person.role || 'Sin cargo')}
+            ${person.active === false ? '<span class="badge badge--inactive">Inactivo</span>' : ''}
+          </p>
+        </div>
+        <div class="person-card__actions">
+          <button type="button" class="btn-icon" data-action="show-qr" data-id="${escapeHtml(person.id)}" aria-label="Ver código QR de ${escapeHtml(person.name)}" title="Ver QR">${icon('qrcode', 'icon')}</button>
+          <button type="button" class="btn-icon" data-action="edit-person" data-id="${escapeHtml(person.id)}" aria-label="Editar a ${escapeHtml(person.name)}" title="Editar">${icon('edit', 'icon')}</button>
+          <button type="button" class="btn-icon btn-icon--danger" data-action="delete-person" data-id="${escapeHtml(person.id)}" aria-label="Eliminar a ${escapeHtml(person.name)}" title="Eliminar">${icon('trash', 'icon')}</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+/** Estado vacío reutilizable. */
+export function emptyStateMarkup(iconName, text) {
+  return `<div class="empty-state">${icon(iconName, 'icon icon--lg')}<p>${escapeHtml(text)}</p></div>`;
+}
