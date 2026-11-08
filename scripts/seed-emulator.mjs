@@ -1,3 +1,6 @@
+/** Proyecto de los emuladores (nunca el de produccion). */
+const EMULATOR_PROJECT_ID = 'demo-hepa';
+
 /**
  * Datos ficticios para el EMULADOR de Firebase.
  *
@@ -75,9 +78,11 @@ async function seed() {
   await assertEmulatorRunning();
 
   const app = initializeApp({
-    projectId: 'asistenciabecarioshepa',
-    apiKey: 'emulador',
-    appId: 'emulador',
+    // Proyecto `demo-` (no productivo): el emulador lo reconoce y nunca
+    // apunta al proyecto real.
+    projectId: EMULATOR_PROJECT_ID,
+    apiKey: 'demo-api-key',
+    appId: '1:000000000000:web:0000000000000000000000',
   });
   const db = getFirestore(app);
   connectFirestoreEmulator(db, host, port);

@@ -164,7 +164,8 @@ describe('flujo del PANEL ADMIN con reglas reales', () => {
   it('anula un registro con motivo, lo audita y deja intacto el original', async () => {
     const logId = '88888888-8888-4888-8888-888888888888';
     await setDoc(doc(kioskDb, 'attendance_logs', logId), kioskLog());
-    await setDoc(doc(adminDb, 'attendance_corrections', '99999999-9999-4999-8999-999999999999'), {
+    // El id de la anulación ES el id del registro.
+    await setDoc(doc(adminDb, 'attendance_corrections', logId), {
       logId,
       motivo: 'Registro duplicado por doble escaneo',
       by: 'uid-admin',
@@ -193,12 +194,11 @@ describe('flujo del PANEL ADMIN con reglas reales', () => {
 
   it('NO puede borrar una corrección', async () => {
     const logId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-    const correctionId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     await setDoc(doc(kioskDb, 'attendance_logs', logId), kioskLog());
-    await setDoc(doc(adminDb, 'attendance_corrections', correctionId), {
+    await setDoc(doc(adminDb, 'attendance_corrections', logId), {
       logId, motivo: 'Motivo suficientemente largo', by: 'uid-admin', ts: serverTimestamp(),
     });
-    await expect(deleteDoc(doc(adminDb, 'attendance_corrections', correctionId))).rejects.toThrow();
+    await expect(deleteDoc(doc(adminDb, 'attendance_corrections', logId))).rejects.toThrow();
   });
 
   it('gestiona permisos e incapacidades como admin', async () => {

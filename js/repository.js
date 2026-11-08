@@ -356,23 +356,23 @@ export async function retryLog(logId, log) {
  * Anula un registro de asistencia con MOTIVO (nunca lo borra).
  *
  * Los registros de asistencia son inmutables: la corrección se guarda en
- * `attendance_corrections` y el panel muestra el registro tachado con su
- * motivo. Requiere rol admin (lo valida también la regla).
+ * `attendance_corrections` con el MISMO id del registro, de modo que solo
+ * puede existir una anulación por asistencia. El panel muestra el registro
+ * tachado con su motivo. Requiere rol admin (lo valida también la regla).
  *
- * @param {string} logId id del registro a anular
+ * @param {string} logId id del registro a anular (UUID)
  * @param {string} motivo motivo obligatorio (mínimo 5 caracteres)
  * @param {{uid: string}} actor usuario que anula
  */
 export async function cancelLog(logId, motivo, actor) {
   const { db, doc, serverTimestamp, setDoc } = await adminFs();
-  const correctionId = createUuid();
-  await setDoc(doc(db, 'attendance_corrections', correctionId), {
+  await setDoc(doc(db, 'attendance_corrections', logId), {
     logId,
     motivo,
     by: actor.uid,
     ts: serverTimestamp(),
   });
-  return correctionId;
+  return logId;
 }
 
 /** Escucha las anulaciones para pintar los registros tachados. */

@@ -11,6 +11,7 @@ import { closeModal, openModal } from '../ui/modals.js';
 import { emptyStateMarkup, personCardMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
 import { audit, changedFieldNames } from '../utils/audit.js';
+import { pendingCount } from '../offline/ledger.js';
 
 /** Pinta la rejilla de personas. */
 export function renderPeople() {
@@ -31,6 +32,30 @@ export function renderPeople() {
 async function togglePersonActive(personId, active) {
   const person = personById(personId);
   if (!person) return;
+
+  // Si se desactiva a alguien con checks sin sincronizar, se avisa: esos
+  // checks se sincronizarán igual (la regla no exige `active`), pero con la
+  // persona inactiva el kiosco ya no aceptará nuevos registros.
+  if (!active) {
+    const pendientes = pendingCount();
+    const aceptado = await confirmAction({
+      title: 'Desactivar persona',
+      message: `¿Desactivar a ${person.name} (${person.code})? `
+        + 'Dejará de poder registrar asistencia en el kiosco y el índice se actualizará. '
+        + 'Su historial y sus permisos se conservan.'
+        + (pendientes > 0
+          ? ' Atención: hay checks pendientes de sincronizar en este dispositivo; se enviarán igualmente.'
+          : ''),
+      acceptLabel: 'Desactivar',
+    });
+    if (!aceptado) {
+      // Se revierte el interruptor visualmente.
+      const input = document.querySelector(`[data-action="toggle-active"][data-id="${personId}"]`);
+      if (input) input.checked = true;
+      return;
+    }
+  }
+
   try {
     await updatePerson(person.id, {
       code: person.code,
@@ -180,14 +205,24 @@ export async function showPersonQr(code, name) {
   openModal('modal-qr');
 }
 
-/** Elimina una persona con confirmación. */
+/**
+ * Elimina una persona con CONFIRMACIÓN FUERTE.
+ *
+ * Advertencia explícita: los checks pendientes de esa persona se rechazarán
+ * al sincronizarse (la regla exige que la persona exista) y el historial de
+ * asistencias queda sin su ficha. Para el uso diario existe "Desactivar".
+ */
 async function removePerson(personId) {
   const person = personById(personId);
   if (!person) return;
   const accepted = await confirmAction({
-    title: 'Eliminar persona',
-    message: `¿Eliminar a ${person.name} (${person.code})? También se borrarán sus permisos e incapacidades. Esta acción no se puede deshacer.`,
-    acceptLabel: 'Eliminar',
+    title: 'Eliminar definitivamente',
+    message: `Vas a ELIMINAR a ${person.name} (${person.code}). `
+      + 'Sus checks pendientes de sincronizar serán RECHAZADOS al reconectar '
+      + '(la regla exige que la persona exista) y su historial de asistencias '
+      + 'quedará sin ficha. Si solo deja de trabajar aquí, usa "Desactivar". '
+      + 'Esta acción no se puede deshacer.',
+    acceptLabel: 'Eliminar definitivamente',
   });
   if (!accepted) return;
   try {

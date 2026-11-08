@@ -151,6 +151,36 @@ describe('crear asistencias', () => {
     const db = dbFor(contextFor('kiosco'));
     await assertSucceeds(setDoc(doc(db, 'attendance_logs', UUID), validLog()));
   });
+
+  /* ------------------- Validaciones de personId y tipos ------------------- */
+
+  it('rechaza un personId con "/" (evita apuntar a una subruta)', async () => {
+    const db = dbFor(contextFor('kiosco'));
+    // Intento de salto de ruta: employees/HEPA-101/permisos/x
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({
+      personId: 'HEPA-101/permisos',
+    })));
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID2), validLog({
+      personId: '../../employees/HEPA-101',
+    })));
+  });
+
+  it('rechaza un personId en minúsculas (el código es normalizado)', async () => {
+    const db = dbFor(contextFor('kiosco'));
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({ personId: 'hepa-101' })));
+  });
+
+  it('rechaza un clientTs enviado como texto', async () => {
+    const db = dbFor(contextFor('kiosco'));
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({
+      clientTs: String(Date.now()),
+    })));
+  });
+
+  it('rechaza un deviceId de 2 caracteres', async () => {
+    const db = dbFor(contextFor('kiosco'));
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({ deviceId: 'ab' })));
+  });
 });
 
 
@@ -221,9 +251,9 @@ describe('anulaciones (attendance_corrections)', () => {
     }));
   });
 
-  it('el admin puede anular con motivo', async () => {
+  it('el admin puede anular con motivo (id de la anulación = id del registro)', async () => {
     const db = dbFor(contextFor('admin'));
-    await assertSucceeds(setDoc(doc(db, 'attendance_corrections', CORRECTION), {
+    await assertSucceeds(setDoc(doc(db, 'attendance_corrections', UUID), {
       logId: UUID,
       motivo: 'Registro duplicado por doble escaneo',
       by: 'uid-admin',
@@ -231,9 +261,36 @@ describe('anulaciones (attendance_corrections)', () => {
     }));
   });
 
+  it('rechaza una anulación cuyo id no coincide con el logId', async () => {
+    const db = dbFor(contextFor('admin'));
+    await assertFails(setDoc(doc(db, 'attendance_corrections', CORRECTION), {
+      logId: UUID,
+      motivo: 'Motivo suficientemente largo',
+      by: 'uid-admin',
+      ts: serverTimestamp(),
+    }));
+  });
+
+  it('rechaza una SEGUNDA anulación del mismo registro', async () => {
+    const db = dbFor(contextFor('admin'));
+    await assertSucceeds(setDoc(doc(db, 'attendance_corrections', UUID), {
+      logId: UUID,
+      motivo: 'Primera anulación con motivo',
+      by: 'uid-admin',
+      ts: serverTimestamp(),
+    }));
+    // El documento ya existe con ese id: una segunda anulación no puede crearse.
+    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID), {
+      logId: UUID,
+      motivo: 'Segunda anulación del mismo registro',
+      by: 'uid-admin',
+      ts: serverTimestamp(),
+    }));
+  });
+
   it('rechaza una anulación sin motivo suficiente', async () => {
     const db = dbFor(contextFor('admin'));
-    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID2), {
+    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID), {
       logId: UUID, motivo: 'x', by: 'uid-admin', ts: serverTimestamp(),
     }));
   });
@@ -247,7 +304,7 @@ describe('anulaciones (attendance_corrections)', () => {
 
   it('rechaza si `by` no coincide con el usuario', async () => {
     const db = dbFor(contextFor('admin'));
-    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID2), {
+    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID), {
       logId: UUID, motivo: 'Motivo suficientemente largo', by: 'otro-uid', ts: serverTimestamp(),
     }));
   });
@@ -255,7 +312,7 @@ describe('anulaciones (attendance_corrections)', () => {
   it('el supervisor puede leerlas pero no crearlas', async () => {
     const db = dbFor(contextFor('supervisor'));
     await assertSucceeds(getDocs(collection(db, 'attendance_corrections')));
-    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID2), {
+    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID), {
       logId: UUID, motivo: 'Motivo suficientemente largo', by: 'uid-supervisor', ts: serverTimestamp(),
     }));
   });
@@ -263,18 +320,18 @@ describe('anulaciones (attendance_corrections)', () => {
   it('el kiosco no puede leerlas ni crearlas', async () => {
     const db = dbFor(contextFor('kiosco'));
     await assertFails(getDocs(collection(db, 'attendance_corrections')));
-    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID2), {
+    await assertFails(setDoc(doc(db, 'attendance_corrections', UUID), {
       logId: UUID, motivo: 'Motivo suficientemente largo', by: 'uid-kiosco', ts: serverTimestamp(),
     }));
   });
 
   it('nadie puede modificar ni borrar una anulación', async () => {
     const db = dbFor(contextFor('admin'));
-    await assertSucceeds(setDoc(doc(db, 'attendance_corrections', CORRECTION), {
+    await assertSucceeds(setDoc(doc(db, 'attendance_corrections', UUID), {
       logId: UUID, motivo: 'Motivo suficientemente largo', by: 'uid-admin', ts: serverTimestamp(),
     }));
-    await assertFails(updateDoc(doc(db, 'attendance_corrections', CORRECTION), { motivo: 'otro motivo' }));
-    await assertFails(deleteDoc(doc(db, 'attendance_corrections', CORRECTION)));
+    await assertFails(updateDoc(doc(db, 'attendance_corrections', UUID), { motivo: 'otro motivo' }));
+    await assertFails(deleteDoc(doc(db, 'attendance_corrections', UUID)));
   });
 });
 
@@ -319,7 +376,43 @@ describe('auditoría (audit_log)', () => {
       actorUid: 'uid-admin',
       actorEmail: 'admin@hepa.test',
       action: 'employee.update',
+      targetPath: 'employees/HEPA-101',
+      changedFields: ['name'],
       ts: new Date(),
+    }));
+  });
+
+  it('exige targetPath (obligatorio desde el Bloque 0)', async () => {
+    const db = dbFor(contextFor('admin'));
+    await assertFails(setDoc(doc(db, 'audit_log', AUDIT), {
+      actorUid: 'uid-admin',
+      actorEmail: 'admin@hepa.test',
+      action: 'employee.update',
+      changedFields: ['name'],
+      ts: serverTimestamp(),
+    }));
+  });
+
+  it('exige changedFields (obligatorio desde el Bloque 0)', async () => {
+    const db = dbFor(contextFor('admin'));
+    await assertFails(setDoc(doc(db, 'audit_log', AUDIT), {
+      actorUid: 'uid-admin',
+      actorEmail: 'admin@hepa.test',
+      action: 'employee.update',
+      targetPath: 'employees/HEPA-101',
+      ts: serverTimestamp(),
+    }));
+  });
+
+  it('acepta changedFields vacío (evento sin campos que listar)', async () => {
+    const db = dbFor(contextFor('admin'));
+    await assertSucceeds(setDoc(doc(db, 'audit_log', AUDIT), {
+      actorUid: 'uid-admin',
+      actorEmail: 'admin@hepa.test',
+      action: 'report.export',
+      targetPath: 'attendance_logs',
+      changedFields: [],
+      ts: serverTimestamp(),
     }));
   });
 

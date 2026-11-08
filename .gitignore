@@ -3,6 +3,7 @@ node_modules/
 
 # Salida de build
 dist/
+dist-emu/
 
 # Variables de entorno locales (contienen la configuración de Firebase)
 .env

@@ -97,9 +97,22 @@ describe('incapacidades (dato de salud)', () => {
 describe('índice del kiosco (settings)', () => {
   const INDEX = { updatedAt: new Date(), people: [{ code: 'HEPA-101', name: 'Ana R.', active: true }] };
 
-  it('el admin puede escribirlo y el kiosco leerlo', async () => {
+  it('el admin puede escribirlo y el kiosco leerlo con get', async () => {
     await assertSucceeds(setDoc(doc(dbFor(contextFor('admin')), 'settings', 'kiosk_index'), INDEX));
     await assertSucceeds(getDoc(doc(dbFor(contextFor('kiosco')), 'settings', 'kiosk_index')));
+  });
+
+  it('el kiosco NO puede listar settings (solo get del índice)', async () => {
+    await seedWithAdmin((db) => setDoc(doc(db, 'settings', 'kiosk_index'), INDEX));
+    const db = dbFor(contextFor('kiosco'));
+    await assertFails(getDocs(collection(db, 'settings')));
+    await assertSucceeds(getDoc(doc(db, 'settings', 'kiosk_index')));
+  });
+
+  it('el staff sí puede listar settings', async () => {
+    await seedWithAdmin((db) => setDoc(doc(db, 'settings', 'kiosk_index'), INDEX));
+    await assertSucceeds(getDocs(collection(dbFor(contextFor('admin')), 'settings')));
+    await assertSucceeds(getDocs(collection(dbFor(contextFor('supervisor')), 'settings')));
   });
 
   it('el kiosco no puede escribirlo', async () => {
@@ -107,10 +120,15 @@ describe('índice del kiosco (settings)', () => {
     await assertFails(setDoc(doc(db, 'settings', 'kiosk_index'), INDEX));
   });
 
+  it('el kiosco no puede leer otros documentos de settings', async () => {
+    await seedWithAdmin((db) => setDoc(doc(db, 'settings', 'otra_config'), { a: 1 }));
+    const db = dbFor(contextFor('kiosco'));
+    await assertFails(getDoc(doc(db, 'settings', 'otra_config')));
+  });
+
   it('rechaza otros documentos de settings', async () => {
     const db = dbFor(contextFor('admin'));
     await assertFails(setDoc(doc(db, 'settings', 'otra_config'), { a: 1 }));
-    await assertFails(getDoc(doc(db, 'settings', 'otra_config')));
   });
 
   it('rechaza un índice con campos extra', async () => {

@@ -72,17 +72,26 @@ volver a configurarlo.
    correcciones se registran en `attendance_corrections` con motivo
    obligatorio; el documento original **nunca se modifica ni se marca**.
    El panel muestra los anulados tachados con su motivo.
-2. **No se exige `active == true` al crear una asistencia.** Un check hecho
+2. **Una sola anulación por registro**: el id del documento en
+   `attendance_corrections` **es el mismo** que el `logId`. Un segundo
+   intento falla porque el documento ya existe (`setDoc` sobre un id ocupado
+   requiere `update`, y `update` está denegado).
+3. **No se exige `active == true` al crear una asistencia.** Un check hecho
    sin conexión antes de desactivar a la persona debe poder sincronizarse al
    volver la red. La app valida el estado en el momento del check con el
    índice local; la regla valida que la persona **exista**.
-3. **Incapacidades = dato de salud.** Solo admin. El supervisor ni siquiera
+4. **Incapacidades = dato de salud.** Solo admin. El supervisor ni siquiera
    recibe la suscripción en el cliente.
-4. **`get` de asistencias para el kiosco** es necesario para la reconciliación
+5. **`get` de asistencias para el kiosco** es necesario para la reconciliación
    offline de la Fase 3. Los ids son UUID v4, no adivinables, y `list` está
    denegado.
-5. **`audit_log` no guarda valores**: solo `changedFields` (nombres de campos).
-   Nunca datos de salud.
+6. **`audit_log` no guarda valores**: solo `changedFields` (nombres de campos).
+   Nunca datos de salud. `targetPath` y `changedFields` son obligatorios.
+7. **`personId` se valida con el patrón de código ANTES de `exists()`**: un
+   valor con `/` apuntaría a una subruta del documento y se rechaza sin
+   evaluar la ruta.
+8. **El kiosco solo tiene `get` de `settings/kiosk_index`**, nunca `list`:
+   así no puede enumerar la colección. `list` queda para admin y supervisor.
 
 
 ---
@@ -182,6 +191,20 @@ decisión sea explícita:
 **Riesgos ya resueltos:** nadie sin rol puede leer o escribir; nadie puede
 modificar ni borrar asistencias, correcciones ni auditoría; las incapacidades
 solo las ve un admin.
+
+### Desactivar vs. eliminar una persona
+
+Son dos acciones **distintas** y la interfaz las presenta así:
+
+| Acción | Cuándo usarla | Qué ocurre |
+|---|---|---|
+| **Desactivar** (interruptor de la tarjeta) | Es la acción **normal** cuando alguien deja de trabajar o está de baja temporal. | La persona queda `active: false` en Firestore y en el índice del kiosco. El kiosco deja de aceptar nuevos checks suyos. **Su historial, permisos e incapacidades se conservan.** Se pide confirmación (no destructiva). |
+| **Eliminar** (botón de papelera, solo admin) | Solo para altas erróneas o duplicados. | Se borra el documento y sus subcolecciones. **Los checks pendientes de sincronizar de esa persona serán RECHAZADOS** al reconectar (la regla exige que la persona exista). **Su historial de asistencias queda sin ficha** (los registros se conservan, pero el nombre solo está en la copia del momento). Se pide una **confirmación fuerte** con el texto de consecuencias. |
+
+**Nota técnica:** los registros ya guardados no se pierden al eliminar a la
+persona: `attendance_logs` guarda `personName` y `personRole` como copia del
+momento y es inmutable. Lo que se pierde es el vínculo con la ficha, el
+`photoUrl` y los permisos/incapacidades asociados.
 
 ---
 

@@ -16,11 +16,18 @@ rules_version = '2';
  *   - `attendance_logs` es INMUTABLE para todos, incluido admin. Las
  *     correcciones se registran en `attendance_corrections` (nunca se
  *     modifica ni se marca el documento original).
+ *   - El id de `attendance_corrections` ES el id del registro: una sola
+ *     anulación por asistencia.
  *   - `incapacidades` es dato de salud: lectura y escritura SOLO admin.
  *   - NO se exige `active == true` al crear una asistencia: un check hecho
  *     sin conexión antes de desactivar a la persona debe poder sincronizarse.
+ *   - `personId` se valida con el patrón de código ANTES de usarlo en
+ *     `exists()`: un valor con "/" apuntaría a una subruta y se rechaza.
  *   - `get` puntual de `employees/{code}` y de `attendance_logs/{uuid}` se
  *     permite al kiosco (nunca `list`): son lecturas por id no adivinables.
+ *   - El kiosco solo tiene `get` de `settings/kiosk_index`; `list` es de staff.
+ *   - `audit_log` exige `targetPath` y `changedFields` (la app los envía
+ *     siempre) y nunca guarda valores, solo nombres de campos.
  * ============================================================================
  */
 
@@ -164,8 +171,10 @@ service cloud.firestore {
           'personId', 'personName', 'personRole', 'action', 'origin',
           'clientTs', 'dayKey', 'deviceId', 'ts',
         ])
-        // La persona debe existir. No se valida `active`: ver nota superior.
-        && isText(request.resource.data.personId, 20)
+        // El código se valida ANTES de usarlo en `exists()`: así un valor con
+        // "/" (que apuntaría a una subruta) se rechaza sin llegar a evaluar la
+        // ruta del documento. No se valida `active`: ver nota superior.
+        && isValidCode(request.resource.data.personId)
         && exists(/databases/$(database)/documents/employees/$(request.resource.data.personId))
         && isText(request.resource.data.personName, 80)
         && request.resource.data.personName.size() >= 2
@@ -196,9 +205,12 @@ service cloud.firestore {
     match /attendance_corrections/{correctionId} {
       allow read: if isStaff();
       allow create: if isAdmin()
+        // El id de la anulación ES el id del registro: una sola anulación por
+        // asistencia. Un segundo intento falla porque el documento ya existe.
         && isValidUuid(correctionId)
         && request.resource.data.keys().hasOnly(['logId', 'motivo', 'by', 'ts'])
         && request.resource.data.keys().hasAll(['logId', 'motivo', 'by', 'ts'])
+        && request.resource.data.logId == correctionId
         && isValidUuid(request.resource.data.logId)
         && exists(/databases/$(database)/documents/attendance_logs/$(request.resource.data.logId))
         && isText(request.resource.data.motivo, 200)
@@ -217,12 +229,18 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'actorUid', 'actorEmail', 'action', 'targetPath', 'changedFields', 'ts',
         ])
-        && request.resource.data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'ts'])
+        // `targetPath` y `changedFields` son OBLIGATORIOS: la regla los valida
+        // y la aplicación los envía siempre (ver js/repository.js writeAudit).
+        && request.resource.data.keys().hasAll([
+          'actorUid', 'actorEmail', 'action', 'targetPath', 'changedFields', 'ts',
+        ])
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.actorEmail == request.auth.token.email
         && isServerTimestamp(request.resource.data.ts)
         && isText(request.resource.data.action, 64)
+        && request.resource.data.action.size() >= 3
         && isText(request.resource.data.targetPath, 300)
+        && request.resource.data.targetPath.size() >= 3
         && request.resource.data.changedFields is list
         && request.resource.data.changedFields.size() <= 20;
       // El kiosco no escribe auditoría y el historial es inmutable.
@@ -232,7 +250,10 @@ service cloud.firestore {
     /* ---------------------------- Índice del kiosco ---------------------------- */
 
     match /settings/{docId} {
-      allow get, list: if docId == 'kiosk_index' && (isStaff() || isKiosk());
+      // El kiosco solo puede LEER el documento del índice (`get`), nunca listar.
+      // En `list` el `docId` es nulo, así que el permiso se basa solo en el rol.
+      allow get: if docId == 'kiosk_index' && (isStaff() || isKiosk());
+      allow list: if isStaff();
       allow create, update: if isAdmin()
         && docId == 'kiosk_index'
         && request.resource.data.keys().hasOnly(['updatedAt', 'people'])

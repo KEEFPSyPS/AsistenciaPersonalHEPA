@@ -11,11 +11,12 @@ export const APP_TITLE = 'Sistema de Control de Asistencia HEPA';
 export const APP_SHORT_NAME = 'HEPA Asistencia';
 
 /**
- * Proyecto de Firebase de destino.
+ * Proyecto de Firebase de PRODUCCIÓN.
  *
- * ÚNICO lugar donde se declara el proyecto esperado. `js/firebase.js`
- * compara el `projectId` cargado contra este valor y bloquea la aplicación
- * con un aviso de configuración incorrecta si no coincide.
+ * El proyecto de los emuladores (`demo-hepa`) NO se declara aquí: se define
+ * solo en tiempo de build en `js/firebase.js` cuando `VITE_USE_EMULATORS` es
+ * `true`. Así un build de producción no contiene ninguna referencia al modo
+ * de pruebas (lo verifica `scripts/build.mjs`).
  */
 export const FIREBASE_PROJECT_ID = 'asistenciabecarioshepa';
 

@@ -6,20 +6,23 @@
   "description": "Sistema de Control de Asistencia HEPA",
   "scripts": {
     "dev": "node tools/build-css.mjs && vite",
-    "build": "node tools/build-css.mjs && vite build",
+    "dev:emu": "firebase emulators:exec --only auth,firestore --project demo-hepa \"npm run dev\"",
+    "build": "node tools/build-css.mjs && node scripts/build.mjs prod",
+    "build:emu": "node tools/build-css.mjs && node scripts/build.mjs emu",
     "preview": "vite preview",
+    "tablet": "npm run build:emu && node scripts/tablet-serve.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:rules": "firebase emulators:exec --only firestore \"vitest run --config vitest.rules.config.js\"",
-    "emu": "firebase emulators:start --only auth,firestore,hosting",
-    "dev:emu": "firebase emulators:exec --only auth,firestore,hosting \"npm run dev\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.rules.config.js\"",
+    "emu": "firebase emulators:start --only auth,firestore --project demo-hepa",
     "seed": "node scripts/seed-emulator.mjs",
     "css": "node tools/build-css.mjs",
     "verify:encoding": "node tools/check-encoding.mjs",
+    "deploy:prod": "node scripts/guard-deploy.mjs todos",
     "deploy:hosting": "node scripts/guard-deploy.mjs hosting",
     "deploy:firestore": "node scripts/guard-deploy.mjs firestore",
-    "deploy": "node scripts/guard-deploy.mjs todos",
     "claims": "node scripts/set-claims.mjs",
+    "verify:prod": "node scripts/verify-production.mjs",
     "test:all": "npm run test && npm run test:rules"
   },
   "dependencies": {
@@ -32,7 +35,9 @@
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^2.0.7",
+    "firebase-admin": "^14.5.0",
     "firebase-tools": "^15.35.0",
+    "google-auth-library": "^11.3.3",
     "vite": "^6.3.5",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^2.1.9"

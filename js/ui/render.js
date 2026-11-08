@@ -96,12 +96,12 @@ export function personCardMarkup(person) {
         <div class="person-card__actions">
           <button type="button" class="btn-icon" data-action="show-qr" data-id="${escapeHtml(person.id)}" aria-label="Ver código QR de ${escapeHtml(person.name)}" title="Ver QR">${icon('qrcode', 'icon')}</button>
           <button type="button" class="btn-icon" data-action="edit-person" data-id="${escapeHtml(person.id)}" aria-label="Editar a ${escapeHtml(person.name)}" title="Editar">${icon('edit', 'icon')}</button>
-          <button type="button" class="btn-icon btn-icon--danger" data-action="delete-person" data-id="${escapeHtml(person.id)}" aria-label="Eliminar a ${escapeHtml(person.name)}" title="Eliminar">${icon('trash', 'icon')}</button>
+          <button type="button" class="btn-icon btn-icon--danger" data-action="delete-person" data-id="${escapeHtml(person.id)}" aria-label="Eliminar definitivamente a ${escapeHtml(person.name)}" title="Eliminar definitivamente (no para bajas normales)">${icon('trash', 'icon')}</button>
         </div>
       </div>
       <label class="switch switch--compact">
         <input type="checkbox" data-action="toggle-active" data-id="${escapeHtml(person.id)}" ${isActive ? 'checked' : ''}>
-        <span>${isActive ? 'Activa: puede registrar asistencia' : 'Inactiva: no puede registrar asistencia'}</span>
+        <span>${isActive ? 'Activa: puede registrar asistencia' : 'Inactiva: no puede registrar asistencia (usa esto para bajas temporales o definitivas)'}</span>
       </label>
     </article>`;
 }
