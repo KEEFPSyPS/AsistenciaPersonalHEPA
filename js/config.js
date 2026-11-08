@@ -11,6 +11,15 @@ export const APP_TITLE = 'Sistema de Control de Asistencia HEPA';
 export const APP_SHORT_NAME = 'HEPA Asistencia';
 
 /**
+ * Proyecto de Firebase de destino.
+ *
+ * ÚNICO lugar donde se declara el proyecto esperado. `js/firebase.js`
+ * compara el `projectId` cargado contra este valor y bloquea la aplicación
+ * con un aviso de configuración incorrecta si no coincide.
+ */
+export const FIREBASE_PROJECT_ID = 'asistenciabecarioshepa';
+
+/**
  * Zona horaria única de la aplicación (IANA).
  * Las fechas se almacenan en UTC; esta zona se usa para calcular `dayKey`,
  * mostrar horas en pantalla y generar reportes.
@@ -84,7 +93,11 @@ export const SYNC_STATUS = Object.freeze({
 export const CODE_RULES = Object.freeze({
   /** Ejemplo que se muestra al administrador en el placeholder. */
   example: 'HEPA-001',
-  /** Patrón aceptado: letras, números y guiones; 2 a 20 caracteres. */
+  /**
+   * Patrón aceptado: solo letras, números y guiones.
+   * Rechaza "/" y cualquier otro carácter porque el código es el id del
+   * documento en Firestore y no puede contener barras.
+   */
   pattern: /^[A-Z0-9][A-Z0-9-]{1,19}$/,
   patternHint: 'Usa de 2 a 20 caracteres: letras, números o guiones. Ej. HEPA-001',
   minLength: 2,
@@ -95,14 +108,19 @@ export const CODE_RULES = Object.freeze({
 export const MANUAL_ENTRY = Object.freeze({
   /** Longitud máxima del código que se puede teclear en el kiosco. */
   maxCodeLength: 20,
-  /** Segundos que el resultado se queda en pantalla antes de limpiarse. */
-  autoClearSeconds: 6,
+  /** Segundos que la confirmación permanece en pantalla. */
+  autoClearSeconds: 5,
+  /**
+   * Segundos de inactividad tras los cuales el kiosco borra el código y
+   * vuelve al inicio (privacidad en pantalla pública).
+   */
+  idleResetSeconds: 15,
   /** Intentos fallidos permitidos antes del bloqueo temporal. */
   maxFailedAttempts: 5,
   /** Duración del bloqueo temporal, en segundos. */
   lockoutSeconds: 60,
   /** Segundos dentro de los cuales un segundo check idéntico se rechaza. */
-  duplicateWindowSeconds: 30,
+  duplicateWindowSeconds: 60,
 });
 
 /** Roles de aplicación (se aplicarán con custom claims en la Fase 5). */
@@ -117,6 +135,8 @@ export const STORAGE_KEYS = Object.freeze({
   deviceId: 'hepa.deviceId',
   pendingLogs: 'hepa.pendingLogs',
   theme: 'hepa.theme',
+  /** Índice mínimo del kiosco para validar códigos sin red (Fase 3). */
+  kioskIndex: 'hepa.kioskIndex',
 });
 
 /** Colecciones de Firestore (las rutas reales se resuelven en paths.js). */
@@ -129,16 +149,25 @@ export const COLLECTIONS = Object.freeze({
   settings: 'settings',
 });
 
+/**
+ * Documento del índice mínimo del kiosco (Fase 3): permite validar códigos
+ * sin conexión y sin descargar la colección completa de personas.
+ */
+export const KIOSK_INDEX_DOC = 'kiosk_index';
+
 /** Mensajes de interfaz reutilizados. */
 export const MESSAGES = Object.freeze({
   genericError: 'Ocurrió un error inesperado. Intenta de nuevo.',
   offline: 'Sin conexión. El registro se guardará y se enviará al reconectar.',
-  notFoundCode: 'Código no registrado. Verifica con el administrador.',
+  notFoundCode: 'Ese código no existe. Verifícalo con el administrador.',
   inactivePerson: 'Esta persona está inactiva. Contacta al administrador.',
-  duplicateCheck: 'Ya se registró esta acción hace unos segundos. Espera un momento.',
-  tooManyAttempts: 'Demasiados intentos fallidos. Intenta de nuevo en {seconds} segundos.',
+  duplicateCheck: 'Ya se registró esta misma acción hace un momento. Espera un minuto.',
+  tooManyAttempts: 'Demasiados intentos fallidos. Intenta de nuevo en {seconds} s.',
   selectActionFirst: 'Selecciona primero el tipo de check.',
+  emptyCode: 'Escribe tu código para continuar.',
+  invalidCode: 'El código solo puede tener letras, números y guiones.',
   emptyFields: 'Llena todos los campos.',
   duplicateCode: 'Ese código ya existe.',
   sessionExpired: 'Tu sesión expiró. Vuelve a iniciar sesión.',
+  configError: 'Configuración incorrecta',
 });

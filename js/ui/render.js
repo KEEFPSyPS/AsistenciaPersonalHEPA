@@ -58,6 +58,7 @@ export function logRowMarkup(log, { showDelete = true, permitsText = '' } = {}) 
 
 /** Plantilla de una tarjeta de persona en el panel de administración. */
 export function personCardMarkup(person) {
+  const isActive = person.active !== false;
   return `
     <article class="card person-card" data-person-id="${escapeHtml(person.id)}">
       <div class="person-card__head">
@@ -67,7 +68,7 @@ export function personCardMarkup(person) {
           <p class="person-card__meta">
             <span class="mono">${escapeHtml(person.code)}</span>
             <span class="dot">·</span>${escapeHtml(person.role || 'Sin cargo')}
-            ${person.active === false ? '<span class="badge badge--inactive">Inactivo</span>' : ''}
+            ${isActive ? '' : '<span class="badge badge--inactive">Inactivo</span>'}
           </p>
         </div>
         <div class="person-card__actions">
@@ -76,6 +77,10 @@ export function personCardMarkup(person) {
           <button type="button" class="btn-icon btn-icon--danger" data-action="delete-person" data-id="${escapeHtml(person.id)}" aria-label="Eliminar a ${escapeHtml(person.name)}" title="Eliminar">${icon('trash', 'icon')}</button>
         </div>
       </div>
+      <label class="switch switch--compact">
+        <input type="checkbox" data-action="toggle-active" data-id="${escapeHtml(person.id)}" ${isActive ? 'checked' : ''}>
+        <span>${isActive ? 'Activa: puede registrar asistencia' : 'Inactiva: no puede registrar asistencia'}</span>
+      </label>
     </article>`;
 }
 

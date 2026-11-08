@@ -9,7 +9,7 @@
  */
 import { ACTIONS, STORAGE_KEYS } from './config.js';
 import { initAuth, logoutAdmin, onSessionChange } from './auth.js';
-import { onConnectivityChange } from './firebase.js';
+import { onConnectivityChange, validateConfig } from './firebase.js';
 import {
   deleteLog,
   subscribeLeaves,
@@ -65,42 +65,44 @@ function toggleTheme() {
 let permitsUnsubscribers = [];
 
 /** Vuelve a suscribir permisos e incapacidades de cada persona conocida. */
-function refreshPermitsSubscriptions() {
+async function refreshPermitsSubscriptions() {
   permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
   permitsUnsubscribers = [];
-  state.people.forEach((person) => {
-    permitsUnsubscribers.push(subscribePermits(person.id, (items) => {
+  for (const person of state.people) {
+  permitsUnsubscribers.push(await subscribePermits(person.id, (items) => {
       state.permitsByPerson.set(person.id, items);
       renderRecords();
       renderLogs();
     }));
-    permitsUnsubscribers.push(subscribeLeaves(person.id, (items) => {
+    permitsUnsubscribers.push(await subscribeLeaves(person.id, (items) => {
       state.leavesByPerson.set(person.id, items);
       renderRecords();
       renderLogs();
     }));
-  });
+  }
 }
 
 function subscribeAll() {
-  trackSubscription(subscribePeople(
+  const peoplePromise = subscribePeople(
     (people) => {
       state.people = people;
       renderPeople();
       renderLogs();
       renderRecords();
-      refreshPermitsSubscriptions();
+      void refreshPermitsSubscriptions();
     },
     () => showToast('No se pudo cargar el personal.', 'error'),
-  ));
+  );
+  peoplePromise.then((unsubscribe) => trackSubscription(unsubscribe));
 
-  trackSubscription(subscribeLogs(
+  const logsPromise = subscribeLogs(
     (logs) => {
       state.logs = logs;
       renderLogs();
     },
     () => showToast('No se pudieron cargar los registros.', 'error'),
-  ));
+  );
+  logsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
 }
 
 /* ------------------------------ Panel admin ------------------------------ */
@@ -175,12 +177,41 @@ function initAdminPanel() {
 
 /* ------------------------------ Arranque ------------------------------ */
 
+/**
+ * Sustituye la app por un aviso a pantalla completa cuando la configuración
+ * de Firebase no es la esperada. Evita que se registren datos en el proyecto
+ * equivocado.
+ */
+function showConfigError(problems) {
+  const shell = byId('main');
+  if (!shell) return;
+  const list = problems.map((problem) => `<li>${problem}</li>`).join('');
+  shell.innerHTML = `
+    <section class="config-error" role="alert">
+      <h1 class="config-error__title">Configuración incorrecta</h1>
+      <p>La aplicación no puede iniciarse porque la configuración de Firebase no es válida:</p>
+      <ul class="config-error__list">${list}</ul>
+      <p class="config-error__hint">
+        Revisa el archivo <code>.env.local</code> (partiendo de <code>.env.example</code>)
+        y vuelve a compilar la aplicación.
+      </p>
+    </section>`;
+}
+
 async function bootstrap() {
   applyStoredTheme();
   injectSprite();
   initModals();
   initConfirm();
   renderFilterChips();
+
+  // Verificación temprana: si el proyecto de Firebase no es el esperado, se
+  // detiene todo antes de tocar datos.
+  const config = validateConfig();
+  if (!config.ok) {
+    showConfigError(config.problems);
+    return;
+  }
 
   initLogin({
     onSuccess: () => showView(VIEWS.ADMIN),

@@ -16,15 +16,6 @@ export default defineConfig({
     outDir: 'dist',
     target: 'es2020',
     sourcemap: false,
-    chunkSizeWarningLimit: 800,
-    rollupOptions: {
-      output: {
-        // Las librerías pesadas de exportación y el lector QR viven en
-        // chunks aparte para que el arranque del kiosco no las descargue.
-        manualChunks: {
-          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
-        },
-      },
-    },
+    chunkSizeWarningLimit: 900,
   },
 });

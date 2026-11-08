@@ -1,143 +1,195 @@
 /**
- * Lógica de negocio de la asistencia: registro de checks, anti-duplicado,
- * validación de códigos y estado local de intentos.
+ * Lógica de negocio de la asistencia.
  *
- * Este módulo NO toca el DOM: recibe datos y devuelve resultados, para
- * poder probarlo y reutilizarlo desde el kiosco (QR o manual).
+ * Este módulo NO toca el DOM ni conoce la interfaz: recibe el código y la
+ * acción, valida, aplica anti-duplicado y bloqueos, y escribe el registro.
+ * Tanto el lector QR como el teclado táctil pasan por la MISMA función
+ * `registrarAsistencia()`, de modo que en la Fase 3 solo haya que cambiar su
+ * interior (cola offline) sin tocar la interfaz.
+ *
+ * Las dependencias (repositorio y reloj) se pueden inyectar para probar la
+ * lógica sin red ni emulador (ver tests/asistencia.test.js).
  */
-import { ACTIONS, MANUAL_ENTRY, MESSAGES, ORIGINS, SYNC_STATUS } from './config.js';
-import { createLog, findPersonByCode } from './repository.js';
+import { ACTIONS, MANUAL_ENTRY, ORIGINS, SYNC_STATUS } from './config.js';
+import { createLog, getPersonByCode } from './repository.js';
 import { state } from './state.js';
 import { dayKeyOf, secondsBetween } from './utils/format.js';
+import { isValidCode, normalizeCode } from './utils/id.js';
 
-/** Intentos fallidos por código en esta sesión del dispositivo. */
-const failedAttempts = new Map();
-/** Bloqueos temporales activos (epoch ms de fin). */
-const lockouts = new Map();
+/** Estados posibles de una operación de registro. */
+export const RESULT = Object.freeze({
+  OK: 'ok',
+  CREATED: 'created',
+  INVALID_CODE: 'invalid-code',
+  INVALID_ACTION: 'invalid-action',
+  EMPTY_CODE: 'empty-code',
+  NOT_FOUND: 'not-found',
+  INACTIVE: 'inactive',
+  DUPLICATE: 'duplicate',
+  LOCKED: 'locked',
+  SAVE_FAILED: 'save-failed',
+});
 
-/** Resultado de una operación de registro. */
-function result(ok, code, extra = {}) {
-  return { ok, code, ...extra };
+/* ------------------------------ Estado interno ------------------------------ */
+
+let failedAttempts = 0;
+let lockoutUntil = 0;
+/** Registros recientes en memoria: clave `personId|action` → epoch ms. */
+const recentChecks = new Map();
+
+/** Dependencias por defecto (producción). */
+const defaultDeps = {
+  getPersonByCode,
+  createLog,
+  now: () => Date.now(),
+};
+
+let deps = { ...defaultDeps };
+
+/**
+ * Sustituye las dependencias (solo para pruebas).
+ * @param {Partial<typeof defaultDeps>} overrides
+ */
+export function __setDependencies(overrides = {}) {
+  deps = { ...defaultDeps, ...overrides };
 }
 
-/** Indica si el dispositivo está bloqueado por intentos fallidos. */
+/** Restaura dependencias de producción y limpia el estado interno. */
+export function __reset() {
+  deps = { ...defaultDeps };
+  failedAttempts = 0;
+  lockoutUntil = 0;
+  recentChecks.clear();
+}
+
+/* ---------------------------- Control de intentos ---------------------------- */
+
+/** Segundos restantes de bloqueo (0 si no hay bloqueo activo). */
 export function lockoutRemainingSeconds() {
-  const until = lockouts.get('kiosco');
-  if (!until) return 0;
-  const remaining = Math.ceil((until - Date.now()) / 1000);
+  if (!lockoutUntil) return 0;
+  const remaining = Math.ceil((lockoutUntil - deps.now()) / 1000);
   if (remaining <= 0) {
-    lockouts.delete('kiosco');
-    failedAttempts.clear();
+    lockoutUntil = 0;
+    failedAttempts = 0;
     return 0;
   }
   return remaining;
 }
 
-/** Registra un intento fallido y devuelve los segundos de bloqueo (0 si no aplica). */
-function registerFailure() {
-  const attempts = (failedAttempts.get('kiosco') ?? 0) + 1;
-  failedAttempts.set('kiosco', attempts);
-  if (attempts < MANUAL_ENTRY.maxFailedAttempts) return 0;
-  lockouts.set('kiosco', Date.now() + MANUAL_ENTRY.lockoutSeconds * 1000);
-  failedAttempts.clear();
+/** Registra un intento fallido; devuelve los segundos de bloqueo (0 si sigue libre). */
+export function registerFailedAttempt() {
+  failedAttempts += 1;
+  if (failedAttempts < MANUAL_ENTRY.maxFailedAttempts) return 0;
+  failedAttempts = 0;
+  lockoutUntil = deps.now() + MANUAL_ENTRY.lockoutSeconds * 1000;
   return MANUAL_ENTRY.lockoutSeconds;
 }
 
-/** Limpia los contadores al registrarse correctamente. */
-function clearFailures() {
-  failedAttempts.clear();
-  lockouts.delete('kiosco');
+/** Intentos fallidos acumulados (para pruebas y mensajes). */
+export function failedAttemptsCount() {
+  return failedAttempts;
 }
 
-/**
- * Busca a la persona y valida que pueda registrar.
- * @param {string} code
- */
-function resolvePerson(code) {
-  const normalized = String(code ?? '').toUpperCase();
-  const person = state.people.find((item) => item.code.toUpperCase() === normalized) ?? null;
-  if (!person) return { error: 'not-found' };
-  if (person.active === false) return { error: 'inactive' };
-  return { person };
+/** Limpia intentos y bloqueo (tras un registro correcto). */
+export function clearAttempts() {
+  failedAttempts = 0;
+  lockoutUntil = 0;
 }
 
+/* ------------------------------ Anti-duplicado ------------------------------ */
+
 /**
- * Comprueba si ya existe un check idéntico reciente en memoria
- * (anti-duplicado configurable en `MANUAL_ENTRY.duplicateWindowSeconds`).
+ * Indica si ya se registró la misma acción para la misma persona dentro de
+ * la ventana configurada (`MANUAL_ENTRY.duplicateWindowSeconds`).
  */
-function isDuplicate(personId, actionId) {
+export function isDuplicate(personId, actionId, now = deps.now()) {
+  const recent = recentChecks.get(`${personId}|${actionId}`);
+  if (recent && Math.abs(now - recent) < MANUAL_ENTRY.duplicateWindowSeconds * 1000) return true;
+
   return state.logs.some((log) => (
-    log.personId === personId &&
-    log.action === actionId &&
-    secondsBetween(log.clientTs) < MANUAL_ENTRY.duplicateWindowSeconds
+    log.personId === personId
+    && log.action === actionId
+    && secondsBetween(log.clientTs, now) < MANUAL_ENTRY.duplicateWindowSeconds
   ));
 }
 
+/** Marca un check como recién registrado (memoria de la ventana anti-duplicado). */
+function rememberCheck(personId, actionId, at) {
+  recentChecks.set(`${personId}|${actionId}`, at);
+}
+
+
+function result(code, ok, extra = {}) {
+  return { ok, code, ...extra };
+}
+
+
+/* --------------------------------- Registro --------------------------------- */
+
 /**
- * Registra un check de asistencia.
- * @param {{code: string, action: string, origin: 'qr'|'manual'}} input
+ * Valida un código SIN registrar nada (paso previo a la confirmación).
+ * @param {string} rawCode
+ * @returns {Promise<{ok:boolean, code:string, person?:object, seconds?:number}>}
+ */
+export async function validarCodigo(rawCode) {
+  const code = normalizeCode(rawCode);
+  if (!code) return result(RESULT.EMPTY_CODE, false);
+  if (!isValidCode(code)) return result(RESULT.INVALID_CODE, false);
+
+  const remaining = lockoutRemainingSeconds();
+  if (remaining > 0) return result(RESULT.LOCKED, false, { seconds: remaining });
+
+  const person = await deps.getPersonByCode(code);
+  if (!person) {
+    const lockout = registerFailedAttempt();
+    return result(lockout > 0 ? RESULT.LOCKED : RESULT.NOT_FOUND, false, { seconds: lockout });
+  }
+  if (person.active === false) return result(RESULT.INACTIVE, false, { person });
+
+  return result(RESULT.OK, true, { person });
+}
+
+/**
+ * Registra un check de asistencia. ÚNICA ruta de escritura del kiosco.
+ *
+ * @param {{code?: string, action: string, origin?: 'qr'|'manual', person?: object}} input
+ *   `person` permite reutilizar la persona ya validada en la confirmación.
  * @returns {Promise<{ok:boolean, code:string, person?:object, action?:object, logId?:string}>}
  */
-export async function registerCheck({ code, action, origin = ORIGINS.QR }) {
-  if (!ACTIONS[action]) return result(false, 'invalid-action');
-  if (!code) return result(false, 'empty-code');
+export async function registrarAsistencia({ code = '', action, origin = ORIGINS.QR, person = null }) {
+  if (!ACTIONS[action]) return result(RESULT.INVALID_ACTION, false);
 
-  let person = resolvePerson(code).person;
-  if (!person) {
-    // Si el código no está en la caché local (kiosco recién abierto), se consulta Firestore.
-    person = await findPersonByCode(code);
-    if (!person) {
-      const lockout = registerFailure();
-      return result(false, lockout > 0 ? 'locked' : 'not-found', { seconds: lockout });
-    }
-    if (person.active === false) return result(false, 'inactive');
+  const remaining = lockoutRemainingSeconds();
+  if (remaining > 0) return result(RESULT.LOCKED, false, { seconds: remaining });
+
+  const validation = person ? result(RESULT.OK, true, { person }) : await validarCodigo(code);
+  if (!validation.ok) return validation;
+
+  const target = validation.person;
+  const now = deps.now();
+
+  if (isDuplicate(target.id, action, now)) {
+    return result(RESULT.DUPLICATE, false, { person: target });
   }
 
-  if (isDuplicate(person.id, action)) {
-    return result(false, 'duplicate', { person });
-  }
-
-  const clientTs = Date.now();
   const log = {
-    personId: person.id,
-    personName: person.name,
-    personRole: person.role,
+    personId: target.id,
+    personName: target.name,
+    personRole: target.role,
     action,
     origin,
-    clientTs,
-    dayKey: dayKeyOf(clientTs),
+    clientTs: now,
+    dayKey: dayKeyOf(now),
     deviceId: state.deviceId,
     syncStatus: SYNC_STATUS.SYNCED,
   };
 
   try {
-    const logId = await createLog(log);
-    clearFailures();
-    return result(true, 'created', { person, action: ACTIONS[action], logId });
+    const logId = await deps.createLog(log);
+    rememberCheck(target.id, action, now);
+    clearAttempts();
+    return result(RESULT.CREATED, true, { person: target, action: ACTIONS[action], logId });
   } catch (error) {
-    // Sin red: el registro queda pendiente (la cola offline llega en la Fase 3).
-    return result(false, 'save-failed', { person, error });
-  }
-}
-
-/** Traduce el código de resultado a un mensaje para el usuario. */
-export function messageFor(outcome) {
-  switch (outcome.code) {
-    case 'not-found':
-      return MESSAGES.notFoundCode;
-    case 'inactive':
-      return MESSAGES.inactivePerson;
-    case 'duplicate':
-      return MESSAGES.duplicateCheck;
-    case 'locked':
-      return MESSAGES.tooManyAttempts.replace('{seconds}', String(outcome.seconds ?? 0));
-    case 'invalid-action':
-      return MESSAGES.selectActionFirst;
-    case 'empty-code':
-      return 'Escribe o escanea un código.';
-    case 'save-failed':
-      return MESSAGES.offline;
-    default:
-      return MESSAGES.genericError;
+    return result(RESULT.SAVE_FAILED, false, { person: target, error });
   }
 }

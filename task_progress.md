@@ -118,13 +118,102 @@ permisos/incapacidades.
 
 ---
 
+## Fase 2 — Registro manual y simplificación del kiosco (completada)
+
+### A) Se eliminó "Becarios"
+
+- Desapareció la pantalla de selección de rol y `selectRole()`.
+- El kiosco abre directo con los **4 checks** (Entrada, A Comer, Regreso,
+  Salida) bajo el título **"Personal"**.
+- Ya no existe lógica que oculte botones: los cuatro están siempre visibles.
+
+### B) Registro manual por código
+
+Flujo: elegir acción → escanear QR **o** "Teclear mi código" → confirmar →
+resultado → vuelta al inicio **sin recargar la página**.
+
+- **Teclado táctil** de 12 teclas (incluye guion y borrar) generado en
+  `js/views/kiosco.js`, con teclas de ≥ 56 px.
+- **Teclado físico** soportado (letras, números, guion, Backspace, Enter, Escape).
+- Código **enmascarado** (•), con botones "Ver código" y "Limpiar";
+  `autocomplete="off"` y sin historial ni autocompletado.
+- **Normalización** en un solo lugar: `js/utils/id.js → normalizeCode()`.
+- **Confirmación** con iniciales y color determinístico, primer nombre,
+  cargo y acción elegida; botones grandes Confirmar / Cancelar.
+- **Retroalimentación**: tarjeta grande (verde/roja), sonido WebAudio
+  (sin archivos), vibración si el dispositivo la soporta y `aria-live`.
+- **Privacidad**: limpieza automática a los 15 s de inactividad y 5 s tras el
+  resultado (`MANUAL_ENTRY` en `js/config.js`).
+- **Validaciones** con mensajes en español: código inexistente, persona
+  inactiva, acción no elegida, doble registro (ventana de 60 s) y bloqueo
+  tras 5 intentos fallidos (60 s con cuenta regresiva visible).
+
+### C) Seguridad del kiosco
+
+- El `documentId` de `employees` **es el código normalizado**, así que el
+  kiosco resuelve con `getDoc` (una lectura) y **nunca hace `list`**.
+- Se rechazan códigos con `/` o caracteres no alfanuméricos (salvo guiones).
+- La comparación ignora mayúsculas y espacios.
+- `settings/kiosk_index` y `readKioskIndex()` quedan **preparados** para el
+  índice local de la Fase 3 (no implementados aún).
+
+### D) Única ruta de escritura
+
+QR y teclado pasan por `registrarAsistencia()` de `js/asistencia.js`, que
+guarda `origin: 'qr' | 'manual'`, `clientTs`, `dayKey`, `deviceId` y
+`serverTimestamp`. En la Fase 3 solo se cambia su interior (cola offline).
+
+### E) Configuración y emulador
+
+- Config de Firebase en `.env.local` (ignorado por git) con `.env.example`
+  sin valores; validación del `projectId` en **un solo lugar**
+  (`js/config.js → FIREBASE_PROJECT_ID`).
+- Si el proyecto no coincide, la app se detiene con un aviso de
+  "Configuración incorrecta".
+- `.firebaserc` y `firebase.json` apuntan a `asistenciabecarioshepa`.
+- **Emulador**: `npm run emu`, `npm run dev:emu`, `npm run seed`.
+- **Protecciones**: `firestore.rules.dev` (permisivas) lleva aviso grande,
+  está referenciado solo para el emulador y los scripts `deploy:*` abortan
+  mediante `scripts/guard-deploy.mjs`. El `seed` aborta si no detecta el
+  emulador.
+
+### Verificación
+
+- `npm run build` sin errores ni advertencias.
+- `npm test`: **39 pruebas en verde** (normalización, anti-duplicado,
+  bloqueo, persona inactiva, validaciones y origen).
+- E2E con navegador contra el emulador: 5 pantallas del kiosco, código
+  inválido, persona inactiva, doble registro y bloqueo con cuenta regresiva.
+- Sin desbordamiento horizontal en 320, 360, 390, 768, 1024, 1366 y 1920 px.
+- **Lighthouse móvil: Rendimiento 99 · Accesibilidad 100 · Buenas prácticas
+  100 · SEO 100** (LCP 1.86 s).
+
+### Notas técnicas
+
+- El CSS se publica como `public/css/app.css`, generado por
+  `tools/build-css.mjs` (a partir de `css/*.css`). Al ser un archivo estático
+  el navegador pinta el kiosco sin esperar al bundle: fue lo que subió el
+  rendimiento de 78 a 99.
+- El SDK de Firebase se carga de forma diferida (`getFirebase()`), por lo que
+  las funciones del repositorio son asíncronas.
+
+---
+
 ## Fases siguientes
 
-- [ ] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva
-      pantalla de registro manual por código con teclado táctil.
+- [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva
+      pantalla de registro manual por código con teclado táctil. **Completada.**
 - [ ] **Fase 3** — Service worker, caché offline de Firestore, cola de
-      pendientes, manifest e imágenes optimizadas.
+      pendientes, índice local del kiosco (`settings/kiosk_index`), manifest e
+      imágenes optimizadas.
 - [ ] **Fase 4** — Diseño responsivo completo y accesibilidad AA.
-- [ ] **Fase 5** — Auth con roles, reglas de Firestore, App Check, auditoría,
-      cabeceras de seguridad y pruebas.
-- [ ] **Fase 6** — `firebase.json`, despliegue en `.web.app` y README.
+- [ ] **Fase 5** — Auth con roles (incluida una **cuenta dedicada de kiosco**
+      con custom claim `kiosco`, en lugar de sesión anónima), reglas de
+      Firestore de mínimo privilegio, App Check, auditoría, cabeceras de
+      seguridad y pruebas con el emulador.
+- [ ] **Fase 5 (previo)** — Script de respaldo/exportación de `employees` y
+      `attendance_logs` y script de migración al modelo nuevo
+      (documentId = código, permisos e incapacidades como subcolecciones),
+      ambos con **modo simulación (dry-run)** y ejecución solo tras aprobación.
+- [ ] **Fase 6** — Despliegue por etapas: primero **canal de vista previa** de
+      Hosting, después producción; README y verificación en `.web.app`.

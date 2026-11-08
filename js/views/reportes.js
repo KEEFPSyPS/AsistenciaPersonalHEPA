@@ -9,10 +9,7 @@ import { showToast } from '../ui/toast.js';
 
 /** Resuelve permisos e incapacidades de una persona para el reporte. */
 function permitsResolver(personId) {
-  const person = personById(personId);
-  if (!person) return { permisos: '', incapacidades: '' };
   return permitsSummary(
-    person,
     state.permitsByPerson.get(personId) ?? [],
     state.leavesByPerson.get(personId) ?? [],
   );

@@ -2,31 +2,21 @@
  * Capa de acceso a datos (Firestore).
  *
  * Todas las rutas vienen de `paths.js`; este módulo no conoce nombres de
- * colección. Aquí se normalizan los documentos para que la interfaz trabaje
+ * colección. Los documentos se normalizan para que la interfaz trabaje
  * siempre con el mismo modelo:
  *
  *   persona  → { id, code, name, role, active, photoUrl, createdAt }
  *   registro → { id, personId, personName, personRole, action, origin,
  *                ts, clientTs, dayKey, deviceId, syncStatus }
+ *
+ * Importante para la seguridad del kiosco: `getPersonByCode()` hace una
+ * lectura de UN documento (`getDoc`) y nunca consulta la colección, de modo
+ * que las reglas de la Fase 5 puedan negar `list` al rol kiosco.
  */
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import { db, isOnline } from './firebase.js';
+import { getFirebase, isOnline } from './firebase.js';
 import {
   auditPath,
+  kioskIndexPath,
   leavePath,
   leavesPath,
   logPath,
@@ -38,13 +28,23 @@ import {
 } from './paths.js';
 import { SYNC_STATUS } from './config.js';
 import { dayKeyOf } from './utils/format.js';
+import { normalizeCode } from './utils/id.js';
+
+/**
+ * Obtiene Firestore y sus helpers en un solo lugar.
+ * El SDK se carga de forma diferida la primera vez que se usa.
+ */
+async function fs() {
+  const [{ db }, module] = await Promise.all([getFirebase(), import('firebase/firestore')]);
+  return { db, ...module };
+}
 
 /** Convierte un documento de Firestore al modelo de persona. */
 function toPerson(snapshot) {
   const data = snapshot.data() ?? {};
   return {
     id: snapshot.id,
-    code: String(data.code ?? data.id ?? '').toUpperCase(),
+    code: String(data.code ?? snapshot.id ?? '').toUpperCase(),
     name: String(data.name ?? ''),
     role: String(data.role ?? ''),
     active: data.active !== false,
@@ -74,8 +74,9 @@ function toLog(snapshot) {
 
 /* ------------------------------- Personas ------------------------------- */
 
-/** Escucha en vivo la lista de personas, ordenada por nombre. */
-export function subscribePeople(onData, onError) {
+/** Escucha en vivo la lista de personas (solo panel de administración). */
+export async function subscribePeople(onData, onError) {
+  const { db, collection, limit, onSnapshot, orderBy, query } = await fs();
   const listQuery = query(collection(db, ...peoplePath()), orderBy('name'), limit(1000));
   return onSnapshot(
     listQuery,
@@ -84,34 +85,45 @@ export function subscribePeople(onData, onError) {
   );
 }
 
-/** Busca una persona por su código (lectura única; se usa en el registro manual). */
-export async function findPersonByCode(code) {
-  const snapshot = await getDocs(query(collection(db, ...peoplePath()), limit(1000)));
-  const normalized = String(code ?? '').toUpperCase();
-  const found = snapshot.docs.find((item) => {
-    const data = item.data() ?? {};
-    return String(data.code ?? data.id ?? '').toUpperCase() === normalized;
-  });
-  return found ? toPerson(found) : null;
+/**
+ * Busca una persona por su código con UNA lectura de documento.
+ * No requiere permiso de `list`: es la ruta que usa el kiosco.
+ * @param {string} code código ya normalizado
+ * @returns {Promise<object|null>}
+ */
+export async function getPersonByCode(code) {
+  const normalized = normalizeCode(code);
+  if (!normalized) return null;
+  const { db, doc, getDoc } = await fs();
+  const snapshot = await getDoc(doc(db, ...personPath(normalized)));
+  return snapshot.exists() ? toPerson(snapshot) : null;
 }
 
-/** Crea una persona. */
+/**
+ * Crea una persona. El id del documento es el código normalizado, por lo
+ * que un código repetido actualiza el documento existente en lugar de
+ * duplicarlo (la validación de duplicados se hace antes en la interfaz).
+ */
 export async function createPerson(data) {
-  const created = await addDoc(collection(db, ...peoplePath()), {
-    code: data.code,
+  const code = normalizeCode(data.code);
+  const { db, doc, serverTimestamp, setDoc } = await fs();
+  await setDoc(doc(db, ...personPath(code)), {
+    code,
     name: data.name,
     role: data.role,
     active: data.active !== false,
     photoUrl: data.photoUrl ?? '',
     createdAt: serverTimestamp(),
   });
-  return created.id;
+  return code;
 }
 
 /** Actualiza los datos básicos de una persona. */
-export async function updatePerson(personId, data) {
-  await updateDoc(doc(db, ...personPath(personId)), {
-    code: data.code,
+export async function updatePerson(code, data) {
+  const normalized = normalizeCode(code);
+  const { db, doc, updateDoc } = await fs();
+  await updateDoc(doc(db, ...personPath(normalized)), {
+    code: normalized,
     name: data.name,
     role: data.role,
     active: data.active !== false,
@@ -120,21 +132,24 @@ export async function updatePerson(personId, data) {
 }
 
 /** Elimina una persona junto con sus permisos e incapacidades (en un lote). */
-export async function deletePerson(personId) {
+export async function deletePerson(code) {
+  const normalized = normalizeCode(code);
+  const { db, collection, doc, getDocs, writeBatch } = await fs();
   const [permits, leaves] = await Promise.all([
-    getDocs(collection(db, ...permitsPath(personId))),
-    getDocs(collection(db, ...leavesPath(personId))),
+    getDocs(collection(db, ...permitsPath(normalized))),
+    getDocs(collection(db, ...leavesPath(normalized))),
   ]);
   const batch = writeBatch(db);
   permits.docs.forEach((item) => batch.delete(item.ref));
   leaves.docs.forEach((item) => batch.delete(item.ref));
-  batch.delete(doc(db, ...personPath(personId)));
+  batch.delete(doc(db, ...personPath(normalized)));
   await batch.commit();
 }
 
 /* --------------------------- Permisos / incapacidades --------------------------- */
 
-function subscribeSubcollection(pathArray, type, dateField, onData, onError) {
+async function subscribeSubcollection(pathArray, type, dateField, onData, onError) {
+  const { db, collection, onSnapshot } = await fs();
   return onSnapshot(
     collection(db, ...pathArray),
     (snapshot) => {
@@ -147,18 +162,19 @@ function subscribeSubcollection(pathArray, type, dateField, onData, onError) {
 }
 
 /** Escucha los permisos de una persona. */
-export function subscribePermits(personId, onData, onError) {
-  return subscribeSubcollection(permitsPath(personId), 'permiso', 'fecha', onData, onError);
+export function subscribePermits(code, onData, onError) {
+  return subscribeSubcollection(permitsPath(normalizeCode(code)), 'permiso', 'fecha', onData, onError);
 }
 
 /** Escucha las incapacidades de una persona. */
-export function subscribeLeaves(personId, onData, onError) {
-  return subscribeSubcollection(leavesPath(personId), 'incapacidad', 'inicio', onData, onError);
+export function subscribeLeaves(code, onData, onError) {
+  return subscribeSubcollection(leavesPath(normalizeCode(code)), 'incapacidad', 'inicio', onData, onError);
 }
 
 /** Crea un permiso en la subcolección de la persona. */
-export async function createPermit(personId, data) {
-  return addDoc(collection(db, ...permitsPath(personId)), {
+export async function createPermit(code, data) {
+  const { db, addDoc, collection, serverTimestamp } = await fs();
+  return addDoc(collection(db, ...permitsPath(normalizeCode(code))), {
     motivo: data.motivo,
     fecha: data.fecha,
     createdAt: serverTimestamp(),
@@ -166,8 +182,9 @@ export async function createPermit(personId, data) {
 }
 
 /** Crea una incapacidad en la subcolección de la persona. */
-export async function createLeave(personId, data) {
-  return addDoc(collection(db, ...leavesPath(personId)), {
+export async function createLeave(code, data) {
+  const { db, addDoc, collection, serverTimestamp } = await fs();
+  return addDoc(collection(db, ...leavesPath(normalizeCode(code))), {
     tipo: data.tipo,
     inicio: data.inicio,
     fin: data.fin,
@@ -176,19 +193,22 @@ export async function createLeave(personId, data) {
 }
 
 /** Elimina un permiso por id de documento (nunca por índice). */
-export async function deletePermit(personId, permitId) {
-  await deleteDoc(doc(db, ...permitPath(personId, permitId)));
+export async function deletePermit(code, permitId) {
+  const { db, deleteDoc, doc } = await fs();
+  await deleteDoc(doc(db, ...permitPath(normalizeCode(code), permitId)));
 }
 
 /** Elimina una incapacidad por id de documento (nunca por índice). */
-export async function deleteLeave(personId, leaveId) {
-  await deleteDoc(doc(db, ...leavePath(personId, leaveId)));
+export async function deleteLeave(code, leaveId) {
+  const { db, deleteDoc, doc } = await fs();
+  await deleteDoc(doc(db, ...leavePath(normalizeCode(code), leaveId)));
 }
 
 /* ------------------------------ Asistencias ------------------------------ */
 
-/** Escucha los registros de asistencia más recientes. */
-export function subscribeLogs(onData, onError, maxRows = 1000) {
+/** Escucha los registros de asistencia más recientes (solo administración). */
+export async function subscribeLogs(onData, onError, maxRows = 1000) {
+  const { db, collection, limit, onSnapshot, orderBy, query } = await fs();
   const logsQuery = query(collection(db, ...logsPath()), orderBy('clientTs', 'desc'), limit(maxRows));
   return onSnapshot(
     logsQuery,
@@ -203,6 +223,7 @@ export function subscribeLogs(onData, onError, maxRows = 1000) {
  * `ts` es la marca del servidor y `syncStatus` indica si quedó pendiente.
  */
 export async function createLog(log) {
+  const { db, addDoc, collection, serverTimestamp } = await fs();
   const created = await addDoc(collection(db, ...logsPath()), {
     personId: log.personId,
     personName: log.personName,
@@ -221,16 +242,40 @@ export async function createLog(log) {
 
 /** Elimina un registro (solo administración; en Fase 5 pasa a auditoría). */
 export async function deleteLog(logId) {
+  const { db, deleteDoc, doc } = await fs();
   await deleteDoc(doc(db, ...logPath(logId)));
+}
+
+/* ------------------------ Índice del kiosco (Fase 3) ------------------------ */
+
+/**
+ * Lee el índice mínimo del kiosco. La lectura queda lista desde ahora para
+ * que la Fase 3 solo añada la caché local y la escritura desde el panel.
+ */
+export async function readKioskIndex() {
+  const { db, doc, getDoc } = await fs();
+  const snapshot = await getDoc(doc(db, ...kioskIndexPath()));
+  return snapshot.exists() ? snapshot.data() : null;
+}
+
+/** Escribe el índice mínimo del kiosco (se usará desde el panel en Fase 3). */
+export async function writeKioskIndex(people) {
+  const { db, doc, serverTimestamp, setDoc } = await fs();
+  await setDoc(doc(db, ...kioskIndexPath()), {
+    updatedAt: serverTimestamp(),
+    people,
+  });
 }
 
 /* -------------------------------- Auditoría -------------------------------- */
 
 /** Escribe una entrada en la bitácora de auditoría. */
 export async function writeAudit(entry) {
-  await setDoc(doc(collection(db, ...auditPath())), {
+  const { db, addDoc, collection, serverTimestamp } = await fs();
+  await addDoc(collection(db, ...auditPath()), {
     ...entry,
     ts: serverTimestamp(),
     clientTs: Date.now(),
   });
 }
+

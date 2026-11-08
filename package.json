@@ -5,9 +5,19 @@
   "type": "module",
   "description": "Sistema de Control de Asistencia HEPA",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "dev": "node tools/build-css.mjs && vite",
+    "build": "node tools/build-css.mjs && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "emu": "firebase emulators:start --only auth,firestore,hosting",
+    "dev:emu": "firebase emulators:exec --only auth,firestore,hosting \"npm run dev\"",
+    "seed": "node scripts/seed-emulator.mjs",
+    "css": "node tools/build-css.mjs",
+    "verify:encoding": "node tools/check-encoding.mjs",
+    "deploy:hosting": "node scripts/guard-deploy.mjs hosting",
+    "deploy:firestore": "node scripts/guard-deploy.mjs firestore",
+    "deploy": "node scripts/guard-deploy.mjs todos"
   },
   "dependencies": {
     "firebase": "^11.9.0",
@@ -18,6 +28,8 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
-    "vite": "^6.3.5"
+    "firebase-tools": "^15.35.0",
+    "vite": "^6.3.5",
+    "vitest": "^2.1.9"
   }
 }

@@ -13,7 +13,12 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/img/icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/img/icons/icon-192.png">
-  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="preload" as="image" href="img/Logo_HEPA.webp" fetchpriority="high">
+  <!--
+    Los estilos van en un archivo estático (public/css/) para que el
+    navegador pueda pintar el kiosco sin esperar al bundle de JavaScript.
+  -->
+  <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Saltar al contenido principal</a>
@@ -22,9 +27,10 @@
     <!-- ============================= VISTA: KIOSCO ============================= -->
     <section id="view-kiosco" class="view is-active" aria-labelledby="kiosco-title">
       <header class="view__header">
-        <img class="brand-logo" src="img/Logo_HEPA.webp" width="112" height="112" alt="Refaccionarias HEPA" decoding="async">
-        <h1 id="kiosco-title" class="view__title">Control de Asistencia</h1>
-        <p class="view__subtitle">Selecciona el tipo de check y escanea tu código QR</p>
+        <img class="brand-logo" src="img/Logo_HEPA.webp" width="112" height="112" alt="Refaccionarias HEPA"
+             fetchpriority="high" decoding="async">
+        <h1 id="kiosco-title" class="view__title">Personal</h1>
+        <p class="view__subtitle" id="kiosk-subtitle">Selecciona el tipo de check para comenzar</p>
       </header>
 
       <div class="status-bar" id="connection-status" role="status" aria-live="polite">
@@ -32,28 +38,73 @@
         <span class="status-bar__text">En línea</span>
       </div>
 
+      <p class="kiosk-action-chip" id="kiosk-current-action" hidden></p>
+
       <div class="action-grid" id="action-grid"></div>
 
-      <div id="scanner-region" class="scanner" hidden>
-        <div class="scanner__frame"><div id="qr-reader" class="scanner__reader"></div></div>
-        <button type="button" class="btn btn--ghost btn--danger-text" data-action="stop-scanner">Cancelar escaneo</button>
+      <!-- Cara: escáner QR -->
+      <div id="kiosk-scan" class="kiosk-face" hidden>
+        <div class="scanner">
+          <div class="scanner__frame"><div id="qr-reader" class="scanner__reader"></div></div>
+        </div>
+        <div class="kiosk-face__actions">
+          <button type="button" class="btn btn--primary btn--big" data-action="open-keypad">
+            Teclear mi código
+          </button>
+          <button type="button" class="btn btn--ghost" data-action="stop-scanner">Cancelar</button>
+        </div>
       </div>
 
-      <div id="scanner-hint" class="scanner-hint">
-        <p>Selecciona un check para activar la cámara</p>
+      <!-- Cara: teclado táctil -->
+      <div id="kiosk-keypad" class="kiosk-face" hidden>
+        <div class="keypad">
+          <p class="keypad__label">Teclea tu código personal</p>
+          <output class="keypad__display is-empty" id="keypad-display" aria-live="polite">—</output>
+          <p class="keypad__message" id="keypad-message" role="alert" hidden></p>
+          <div class="keypad__keys" id="keypad-keys"></div>
+          <div class="keypad__tools">
+            <button type="button" class="btn btn--ghost" data-action="keypad-reveal" id="keypad-reveal"
+                    aria-pressed="false" aria-label="Mostrar código">Ver código</button>
+            <button type="button" class="btn btn--ghost" data-action="keypad-clear">Limpiar</button>
+          </div>
+          <div class="keypad__actions">
+            <button type="button" class="btn btn--ghost btn--big" data-action="keypad-cancel">Cancelar</button>
+            <button type="button" class="btn btn--primary btn--big" data-action="keypad-submit"
+                    id="keypad-submit" disabled>Continuar</button>
+          </div>
+          <input id="keypad-input" class="visually-hidden-input" type="text" name="hepa-code"
+                 autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                 inputmode="none" tabindex="-1" aria-hidden="true">
+        </div>
+      </div>
+
+      <!-- Cara: confirmación -->
+      <div id="kiosk-confirm" class="kiosk-face" hidden>
+        <div class="confirm">
+          <p class="confirm__prompt">¿Registramos este check?</p>
+          <div class="confirm__avatar" id="confirm-avatar"></div>
+          <p class="confirm__name" id="confirm-name">—</p>
+          <p class="confirm__role" id="confirm-role">—</p>
+          <p class="confirm__action" id="confirm-action"></p>
+          <div class="confirm__actions">
+            <button type="button" class="btn btn--ghost btn--big" data-action="confirm-cancel">Cancelar</button>
+            <button type="button" class="btn btn--success btn--big" data-action="confirm-accept"
+                    id="confirm-accept">Confirmar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cara: resultado -->
+      <div id="kiosk-feedback" class="kiosk-face" hidden tabindex="-1">
+        <div class="feedback">
+          <div class="feedback__icon" id="feedback-icon"></div>
+          <p class="feedback__title" id="feedback-title">—</p>
+          <p class="feedback__subtitle" id="feedback-subtitle">—</p>
+          <p class="feedback__action" id="feedback-action"></p>
+        </div>
       </div>
 
       <div class="kiosco-footer">
-        <button type="button" class="btn btn--ghost" data-action="toggle-manual-entry">¿Falla la cámara? Ingreso manual</button>
-        <form id="manual-entry-form" class="manual-entry" hidden>
-          <label class="field__label" for="manual-code">Código personal</label>
-          <div class="manual-entry__row">
-            <input id="manual-code" class="field__input" name="code" type="text" inputmode="text" autocomplete="off"
-                   spellcheck="false" maxlength="20" placeholder="Ej. HEPA-001" aria-describedby="manual-code-help">
-            <button class="btn btn--primary" type="submit">Registrar</button>
-          </div>
-          <p id="manual-code-help" class="field__help">Escribe el código del gafete y presiona Registrar.</p>
-        </form>
         <nav class="kiosco-footer__nav">
           <button type="button" class="link-button" data-action="go-login">Administración</button>
         </nav>

@@ -23,6 +23,27 @@ export function renderPeople() {
   container.innerHTML = sorted.map(personCardMarkup).join('');
 }
 
+/**
+ * Activa o desactiva a una persona desde la tarjeta.
+ * `id` es el código normalizado (id del documento en Firestore).
+ */
+async function togglePersonActive(personId, active) {
+  const person = personById(personId);
+  if (!person) return;
+  try {
+    await updatePerson(person.id, {
+      code: person.code,
+      name: person.name,
+      role: person.role,
+      active,
+      photoUrl: person.photoUrl,
+    });
+    showToast(active ? 'Persona activada' : 'Persona desactivada', 'success');
+  } catch {
+    showToast('No se pudo cambiar el estado. Revisa tu conexión.', 'error');
+  }
+}
+
 /** Abre el modal en modo alta. */
 export function openNewPerson() {
   state.editingPersonId = null;
@@ -149,5 +170,11 @@ export function initPeople() {
       const person = personById(id);
       if (person) await showPersonQr(person.code, person.name);
     }
+  });
+
+  byId('panel-people')?.addEventListener('change', async (event) => {
+    const input = event.target.closest?.('[data-action="toggle-active"]');
+    if (!input) return;
+    await togglePersonActive(input.dataset.id, input.checked);
   });
 }

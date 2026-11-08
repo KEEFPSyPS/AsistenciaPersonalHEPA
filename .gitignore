@@ -4,7 +4,7 @@ node_modules/
 # Salida de build
 dist/
 
-# Variables de entorno
+# Variables de entorno locales (contienen la configuración de Firebase)
 .env
 .env.local
 .env.*.local

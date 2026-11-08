@@ -3,21 +3,13 @@
  *
  * - El kiosco usa una sesión anónima permanente en el dispositivo.
  * - El panel de administración usa correo y contraseña.
- * - El cierre de sesión del administrador devuelve el dispositivo a la
- *   sesión anónima del kiosco (para que el registro siga funcionando).
+ * - Al cerrar la sesión del administrador el dispositivo vuelve a la sesión
+ *   anónima del kiosco para que el registro siga funcionando.
  *
- * La verificación de roles por custom claims se añade en la Fase 5.
+ * El SDK de Authentication se carga con el resto de Firebase mediante
+ * `getFirebase()`, por lo que esta capa es asíncrona desde el arranque.
  */
-import {
-  onAuthStateChanged,
-  setPersistence,
-  signInAnonymously,
-  signInWithEmailAndPassword,
-  signOut,
-  browserLocalPersistence,
-  browserSessionPersistence,
-} from 'firebase/auth';
-import { auth } from './firebase.js';
+import { getFirebase } from './firebase.js';
 import { MESSAGES } from './config.js';
 
 let currentUser = null;
@@ -26,8 +18,7 @@ const listeners = new Set();
 
 /** Traduce los errores de Authentication a mensajes claros en español. */
 export function authErrorMessage(error) {
-  const code = error?.code ?? '';
-  switch (code) {
+  switch (error?.code ?? '') {
     case 'auth/invalid-email':
       return 'El correo no tiene un formato válido.';
     case 'auth/missing-password':
@@ -49,12 +40,12 @@ export function authErrorMessage(error) {
   }
 }
 
-/** Devuelve el usuario autenticado actual. */
+/** Usuario autenticado actual. */
 export function getCurrentUser() {
   return currentUser;
 }
 
-/** Rol efectivo del usuario (Fase 5 leerá los custom claims). */
+/** Rol efectivo del usuario. */
 export function getCurrentRole() {
   return currentRole;
 }
@@ -81,7 +72,12 @@ function notify() {
 
 /** Inicia el flujo de autenticación y mantiene el kiosco con sesión activa. */
 export async function initAuth() {
-  onAuthStateChanged(auth, async (user) => {
+  const [{ auth }, authModule] = await Promise.all([
+    getFirebase(),
+    import('firebase/auth'),
+  ]);
+
+  authModule.onAuthStateChanged(auth, async (user) => {
     currentUser = user;
     if (user) {
       currentRole = user.isAnonymous ? 'kiosco' : 'admin';
@@ -90,7 +86,7 @@ export async function initAuth() {
         const claimRole = token?.claims?.role;
         if (typeof claimRole === 'string' && claimRole) currentRole = claimRole;
       } catch {
-        // Sin claims disponibles seguimos con el rol deducido.
+        // Sin claims disponibles se mantiene el rol deducido.
       }
       notify();
       return;
@@ -99,25 +95,33 @@ export async function initAuth() {
     notify();
     // Se reintenta la sesión anónima del kiosco sin romper la aplicación.
     try {
-      await setPersistence(auth, browserLocalPersistence);
-      await signInAnonymously(auth);
+      await authModule.setPersistence(auth, authModule.browserLocalPersistence);
+      await authModule.signInAnonymously(auth);
     } catch {
-      // Sin sesión anónima la app sigue mostrando el kiosco; las lecturas
-      // fallarán y se informará por el indicador de conexión.
+      // Sin sesión anónima el kiosco sigue visible; el fallo se informará al
+      // intentar validar un código.
     }
   });
 }
 
 /** Inicia sesión como administrador. */
 export async function loginAdmin(email, password) {
-  await setPersistence(auth, browserSessionPersistence);
-  const credential = await signInWithEmailAndPassword(auth, email, password);
+  const [{ auth }, authModule] = await Promise.all([
+    getFirebase(),
+    import('firebase/auth'),
+  ]);
+  await authModule.setPersistence(auth, authModule.browserSessionPersistence);
+  const credential = await authModule.signInWithEmailAndPassword(auth, email, password);
   return credential.user;
 }
 
 /** Cierra la sesión del administrador y restaura la sesión anónima del kiosco. */
 export async function logoutAdmin() {
-  await setPersistence(auth, browserLocalPersistence);
-  await signOut(auth);
-  await signInAnonymously(auth);
+  const [{ auth }, authModule] = await Promise.all([
+    getFirebase(),
+    import('firebase/auth'),
+  ]);
+  await authModule.setPersistence(auth, authModule.browserLocalPersistence);
+  await authModule.signOut(auth);
+  await authModule.signInAnonymously(auth);
 }

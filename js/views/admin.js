@@ -2,7 +2,7 @@
  * Panel de administración: pestañas, filtros de asistencias y exportación.
  */
 import { ACTION_ORDER, ACTIONS, MESSAGES } from '../config.js';
-import { state, personById, visibleLogs } from '../state.js';
+import { state, visibleLogs } from '../state.js';
 import { byId, setText } from '../utils/dom.js';
 import { dayKeyRange, formatDateTime, formatDayKeyShort } from '../utils/format.js';
 import { deleteLog } from '../repository.js';
@@ -110,10 +110,7 @@ export function clearFilters() {
 
 /** Texto de permisos/incapacidades de una persona (caché en memoria). */
 export function permitsTextFor(personId) {
-  const person = personById(personId);
-  if (!person) return '';
   const { permisos, incapacidades } = permitsSummary(
-    person,
     state.permitsByPerson.get(personId) ?? [],
     state.leavesByPerson.get(personId) ?? [],
   );
