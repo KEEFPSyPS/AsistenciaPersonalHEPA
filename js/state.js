@@ -29,6 +29,11 @@ export const state = {
   editingPersonId: null,
   /** Tipo de registro que se está creando en el modal. */
   recordType: 'permiso',
+  /** Suspensión de la administración: solo staff con rol válido. */
+  isAdmin: false,
+  isSupervisor: false,
+  /** Anulaciones por logId para tachar registros en el listado. */
+  corrections: new Map(),
   /** Suscripciones activas de Firestore, para cancelarlas al salir. */
   unsubscribers: [],
 };

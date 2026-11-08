@@ -6,11 +6,10 @@ import { ACTION_ORDER, ACTIONS, MESSAGES } from '../config.js';
 import { state, visibleLogs } from '../state.js';
 import { byId, escapeHtml, setText } from '../utils/dom.js';
 import { dayKeyRange, formatDateTime, formatDayKeyShort } from '../utils/format.js';
-import { deleteLog } from '../repository.js';
+import { permitsSummary } from '../utils/permisos.js';
 import { showToast } from '../ui/toast.js';
 import { emptyStateMarkup, logRowMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
-import { permitsSummary } from '../utils/permisos.js';
 import { SEND_STATE, entriesByState, rejectedToCsv } from '../offline/ledger.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
 
@@ -132,7 +131,10 @@ export function renderLogs() {
     container.innerHTML = `<li>${emptyStateMarkup('filter', 'No se encontraron registros con estos filtros.')}</li>`;
     return;
   }
-  container.innerHTML = logs.map((log) => logRowMarkup(log, { permitsText: permitsTextFor(log.personId) })).join('');
+  container.innerHTML = logs.map((log) => logRowMarkup(log, {
+    permitsText: permitsTextFor(log.personId),
+    correction: state.corrections.get(log.id) ?? null,
+  })).join('');
 }
 
 /* --------------------- Cola offline del dispositivo (Fase 3) --------------------- */

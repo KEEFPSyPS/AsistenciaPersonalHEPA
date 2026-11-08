@@ -7,16 +7,27 @@
  *     permisos e incapacidades).
  *  4. Delega los clics del panel de administración.
  */
-import { ACTIONS, STORAGE_KEYS } from './config.js';
-import { initAuth, logoutAdmin, onSessionChange } from './auth.js';
+import { ACTIONS, ROLES, STORAGE_KEYS } from './config.js';
+import {
+  configureDevice,
+  getAdminUser,
+  hasAdminSession,
+  initAuth,
+  isAdmin,
+  isSupervisor,
+  logoutAdmin,
+  onSessionChange,
+} from './auth.js';
 import { onConnectivityChange, validateConfig, isOnline } from './firebase.js';
 import {
-  deleteLog,
+  cancelLog,
   readKioskIndex,
+  subscribeCorrections,
   subscribeLeaves,
   subscribeLogs,
   subscribePermits,
   subscribePeople,
+  writeAudit,
 } from './repository.js';
 import { clearSubscriptions, state, trackSubscription } from './state.js';
 import { injectSprite } from './ui/icons.js';
@@ -25,7 +36,7 @@ import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
 import { byId, setHidden } from './utils/dom.js';
-import { initKiosco, renderConnectionStatus, showUpdateBanner } from './views/kiosco.js';
+import { initKiosco, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser } from './views/login.js';
 import {
   applyFilters,
@@ -100,17 +111,21 @@ let permitsUnsubscribers = [];
 async function refreshPermitsSubscriptions() {
   permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
   permitsUnsubscribers = [];
+  // El supervisor no puede leer incapacidades: solo se suscriben como admin.
+  const canSeeLeaves = isAdmin();
   for (const person of state.people) {
-  permitsUnsubscribers.push(await subscribePermits(person.id, (items) => {
+    permitsUnsubscribers.push(await subscribePermits(person.id, (items) => {
       state.permitsByPerson.set(person.id, items);
       renderRecords();
       renderLogs();
     }));
-    permitsUnsubscribers.push(await subscribeLeaves(person.id, (items) => {
-      state.leavesByPerson.set(person.id, items);
-      renderRecords();
-      renderLogs();
-    }));
+    if (canSeeLeaves) {
+      permitsUnsubscribers.push(await subscribeLeaves(person.id, (items) => {
+        state.leavesByPerson.set(person.id, items);
+        renderRecords();
+        renderLogs();
+      }));
+    }
   }
 }
 
@@ -127,6 +142,16 @@ function subscribeAll() {
   );
   peoplePromise.then((unsubscribe) => trackSubscription(unsubscribe));
 
+  // Anulaciones: alimentan el tachado de registros en el listado.
+  const correctionsPromise = subscribeCorrections(
+    (corrections) => {
+      state.corrections = new Map(corrections.map((item) => [item.logId, item]));
+      renderLogs();
+    },
+    () => showToast('No se pudieron cargar las anulaciones.', 'error'),
+  );
+  correctionsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
+
   const logsPromise = subscribeLogs(
     (logs) => {
       state.logs = logs;
@@ -137,20 +162,99 @@ function subscribeAll() {
   logsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
 }
 
+/* ------------------------------ Rol en la interfaz ------------------------------ */
+
+/**
+ * Aplica el rol a la interfaz.
+ *  - admin:      todo habilitado (exportar, anular, registros de personal).
+ *  - supervisor: solo lectura de asistencias y permisos; sin exportar,
+ *                sin registros de personal y sin anular.
+ */
+function applyRoleToUi(session) {
+  const admin = Boolean(session.isAdmin);
+  const supervisor = Boolean(session.isSupervisor);
+
+  // Elementos exclusivos de administrador.
+  document.querySelectorAll('[data-require-admin]').forEach((element) => {
+    if (element instanceof HTMLButtonElement) element.disabled = !admin;
+    element.classList.toggle('is-restricted', !admin);
+    element.setAttribute('aria-disabled', String(!admin));
+    element.title = admin ? '' : 'Requiere permisos de administrador';
+  });
+
+  // Pestañas que el supervisor no debe ver (registros de personal).
+  const recordsTab = byId('tab-records');
+  if (recordsTab) {
+    recordsTab.hidden = !admin;
+    recordsTab.setAttribute('aria-hidden', String(!admin));
+  }
+  setText('admin-role', admin ? 'Administrador' : supervisor ? 'Supervisor' : '—');
+}
+
 /* ------------------------------ Panel admin ------------------------------ */
 
-async function removeLog(logId) {
-  const accepted = await confirmAction({
-    message: '¿Eliminar este registro de asistencia? Esta acción no se puede deshacer.',
-    acceptLabel: 'Eliminar registro',
-  });
-  if (!accepted) return;
-  try {
-    await deleteLog(logId);
-    showToast('Registro eliminado', 'success');
-  } catch {
-    showToast('No se pudo eliminar el registro.', 'error');
+/**
+ * Anula un registro de asistencia con motivo (los registros son inmutables).
+ * Solo un admin puede hacerlo; el servidor lo valida además con reglas.
+ */
+async function cancelLogWithReason(logId) {
+  const motivo = await promptReason();
+  if (!motivo) return;
+  const actor = getAdminActor();
+  if (!actor) {
+    showToast('Tu sesión no permite esta acción.', 'error');
+    return;
   }
+  try {
+    await cancelLog(logId, motivo, actor);
+    // Se deja constancia en la auditoría (solo nombres de campos).
+    await writeAudit(
+      { action: 'attendance.cancel', targetPath: `attendance_logs/${logId}`, changedFields: ['cancelado'] },
+      actor,
+    ).catch(() => {});
+    showToast('Registro anulado con motivo', 'success');
+    renderLogs();
+  } catch {
+    showToast('No se pudo anular el registro.', 'error');
+  }
+}
+
+/** Pide el motivo de la anulación con el diálogo accesible. */
+async function promptReason() {
+  const input = byId('cancel-reason');
+  const form = byId('cancel-form');
+  if (!input || !form) return null;
+  input.value = '';
+  openModal('modal-cancel');
+  return new Promise((resolve) => {
+    const done = (value) => {
+      form.removeEventListener('submit', onSubmit);
+      byId('cancel-abort')?.removeEventListener('click', onAbort);
+      closeModal('modal-cancel');
+      resolve(value);
+    };
+    const onSubmit = (event) => {
+      event.preventDefault();
+      const value = input.value.trim();
+      if (value.length < 5) {
+        setText('cancel-error', 'Escribe al menos 5 caracteres para explicar el motivo.');
+        setHidden('cancel-error', false);
+        input.focus();
+        return;
+      }
+      done(value);
+    };
+    const onAbort = () => done(null);
+    form.addEventListener('submit', onSubmit);
+    byId('cancel-abort')?.addEventListener('click', onAbort);
+  });
+}
+
+/** Datos del usuario que realiza la acción (para auditoría y correcciones). */
+function getAdminActor() {
+  const user = getAdminUser();
+  if (!user) return null;
+  return { uid: user.uid, email: user.email ?? '' };
 }
 
 function initAdminPanel() {
@@ -169,6 +273,8 @@ function initAdminPanel() {
         clearSubscriptions();
         // Índice del kiosco: se borra al cerrar sesión en este dispositivo.
         clearLocalIndex();
+        stopSyncLoop();
+        // Termina Firestore de admin y limpia datos locales de administración.
         await logoutAdmin();
         showView(VIEWS.KIOSCO);
         showToast('Sesión cerrada', 'info');
@@ -198,7 +304,12 @@ function initAdminPanel() {
         await exportRecordsPdf();
         break;
       case 'delete-log':
-        await removeLog(target.dataset.id);
+        // Los registros son inmutables: se anulan con motivo (solo admin).
+        if (!isAdmin()) {
+          showToast('Solo un administrador puede anular registros.', 'error');
+          break;
+        }
+        await cancelLogWithReason(target.dataset.id);
         break;
       case 'export-rejected':
         exportRejectedCsv();
@@ -326,21 +437,27 @@ async function bootstrap() {
 
   startSyncLoop();
 
-  onSessionChange(({ user }) => {
-    renderAdminUser(user);
-    if (user) {
+  onSessionChange((session) => {
+    renderAdminUser(session.adminUser);
+    // La interfaz se adapta al rol: el supervisor no ve exportaciones ni
+    // registros de personal; sin sesión de staff no hay panel.
+    applyRoleToUi(session);
+    // El kiosco solo registra si el dispositivo está configurado.
+    renderDeviceState(session.configured);
+    if (session.canAdmin) {
       subscribeAll();
     } else {
       clearSubscriptions();
       state.people = [];
       state.logs = [];
+      state.corrections = new Map();
     }
   });
 
   try {
     await initAuth();
   } catch {
-    // El kiosco debe seguir operando aunque falle el inicio de sesión anónimo.
+    // El kiosco debe seguir operando aunque falle la autenticación.
     showToast('No se pudo conectar con Firebase. Revisa tu conexión.', 'error');
     renderConnectionStatus();
   }

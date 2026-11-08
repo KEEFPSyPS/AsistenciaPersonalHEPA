@@ -95,6 +95,29 @@ export function renderConnectionStatus() {
   if (installHint) setHidden(installHint, isOnline());
 }
 
+/**
+ * Muestra u oculta el aviso de "dispositivo sin configurar".
+ * Mientras no haya sesión de kiosco el registro manual NO se habilita.
+ * @param {boolean} configured
+ */
+export function renderDeviceState(configured) {
+  setHidden('device-unconfigured', configured);
+  const grid = byId('action-grid');
+  if (grid) {
+    grid.querySelectorAll('[data-check]').forEach((button) => {
+      button.disabled = !configured;
+      button.setAttribute('aria-disabled', String(!configured));
+    });
+    setHidden(grid, !configured);
+  }
+  setHidden('manual-entry-form', true);
+  const manualToggle = document.querySelector('[data-action="toggle-manual-entry"]');
+  if (manualToggle) {
+    manualToggle.disabled = !configured;
+    manualToggle.setAttribute('aria-disabled', String(!configured));
+  }
+}
+
 /* -------------------------------- Timers -------------------------------- */
 
 function clearTimers() {

@@ -1,19 +1,21 @@
 /**
- * Autenticación: un único flujo para toda la aplicación.
+ * Autenticación con DOS sesiones independientes.
  *
- * - El kiosco usa una sesión anónima permanente en el dispositivo.
- * - El panel de administración usa correo y contraseña.
- * - Al cerrar la sesión del administrador el dispositivo vuelve a la sesión
- *   anónima del kiosco para que el registro siga funcionando.
+ *   Kiosco (app "kiosk")  → cuenta dedicada del dispositivo. Persistente:
+ *                           la tablet abre la app ya autenticada, también sin
+ *                           conexión. Nunca guarda la contraseña.
+ *   Admin (app "admin")   → correo y contraseña. Sesión solo de pestaña y
+ *                           separada del kiosco; al salir se destruye.
  *
- * El SDK de Authentication se carga con el resto de Firebase mediante
- * `getFirebase()`, por lo que esta capa es asíncrona desde el arranque.
+ * Si la sesión del kiosco se pierde, la app queda en estado "dispositivo sin
+ * configurar" y el registro manual no se habilita hasta configurarla.
  */
-import { getFirebase } from './firebase.js';
-import { MESSAGES } from './config.js';
+import { disposeAdminFirebase, getAdminFirebase, getKioskFirebase } from './firebase.js';
+import { MESSAGES, ROLES } from './config.js';
 
-let currentUser = null;
-let currentRole = null;
+let kioskUser = null;
+let adminUser = null;
+let adminRole = null;
 const listeners = new Set();
 
 /** Traduce los errores de Authentication a mensajes claros en español. */
@@ -34,94 +36,173 @@ export function authErrorMessage(error) {
     case 'auth/network-request-failed':
       return 'Sin conexión a internet. Revisa tu red e inténtalo de nuevo.';
     case 'auth/operation-not-allowed':
-      return 'El inicio de sesión anónimo no está habilitado en Firebase.';
+      return 'Ese método de inicio de sesión no está habilitado en Firebase.';
+    case 'app/not-kiosk':
+      return 'Esa cuenta no es de kiosco. Usa la cuenta del dispositivo.';
+    case 'app/not-staff':
+      return 'Esta cuenta no tiene permiso de administración.';
     default:
       return MESSAGES.genericError;
   }
 }
 
-/** Usuario autenticado actual. */
-export function getCurrentUser() {
-  return currentUser;
+/** Usuario autenticado del kiosco. */
+export function getKioskUser() {
+  return kioskUser;
 }
 
-/** Rol efectivo del usuario. */
-export function getCurrentRole() {
-  return currentRole;
+/** Usuario autenticado de administración. */
+export function getAdminUser() {
+  return adminUser;
 }
 
-/** Indica si hay una sesión de administrador activa. */
+/** Rol del usuario de administración (null si no hay sesión). */
+export function getAdminRole() {
+  return adminRole;
+}
+
+/** ¿El dispositivo está configurado (tiene sesión de kiosco)? */
+export function isDeviceConfigured() {
+  return Boolean(kioskUser);
+}
+
+/** ¿Hay sesión de administración con un rol válido? */
+export function hasAdminSession() {
+  return Boolean(adminUser) && (adminRole === ROLES.ADMIN || adminRole === ROLES.SUPERVISOR);
+}
+
+/** ¿El usuario de administración es admin? */
 export function isAdmin() {
-  return Boolean(currentUser) && !currentUser.isAnonymous && currentRole !== 'kiosco';
+  return Boolean(adminUser) && adminRole === ROLES.ADMIN;
 }
 
-/**
- * Registra una función interesada en los cambios de sesión.
- * Se ejecuta de inmediato con el estado actual.
- */
-export function onSessionChange(listener) {
-  listeners.add(listener);
-  listener({ user: currentUser, role: currentRole });
-  return () => listeners.delete(listener);
+/** ¿El usuario de administración es supervisor? */
+export function isSupervisor() {
+  return Boolean(adminUser) && adminRole === ROLES.SUPERVISOR;
 }
 
+/** Notifica a los interesados el estado de ambas sesiones. */
 function notify() {
-  const snapshot = { user: currentUser, role: currentRole };
+  const snapshot = {
+    kioskUser,
+    adminUser,
+    adminRole,
+    configured: isDeviceConfigured(),
+    canAdmin: hasAdminSession(),
+    isAdmin: isAdmin(),
+    isSupervisor: isSupervisor(),
+  };
   listeners.forEach((listener) => listener(snapshot));
 }
 
-/** Inicia el flujo de autenticación y mantiene el kiosco con sesión activa. */
+/** Suscribe una función a los cambios de sesión (se llama de inmediato). */
+export function onSessionChange(listener) {
+  listeners.add(listener);
+  notify();
+  return () => listeners.delete(listener);
+}
+
+/**
+ * Inicia las dos sesiones: escucha la del kiosco y la de administración.
+ * La sesión del kiosco se restaura sola si existe (persistencia local).
+ */
 export async function initAuth() {
-  const [{ auth }, authModule] = await Promise.all([
-    getFirebase(),
+  const [{ auth: kioskAuth }, { auth: adminAuth }, authModule] = await Promise.all([
+    getKioskFirebase(),
+    getAdminFirebase(),
     import('firebase/auth'),
   ]);
 
-  authModule.onAuthStateChanged(auth, async (user) => {
-    currentUser = user;
-    if (user) {
-      currentRole = user.isAnonymous ? 'kiosco' : 'admin';
-      try {
-        const token = await user.getIdTokenResult();
-        const claimRole = token?.claims?.role;
-        if (typeof claimRole === 'string' && claimRole) currentRole = claimRole;
-      } catch {
-        // Sin claims disponibles se mantiene el rol deducido.
-      }
-      notify();
-      return;
-    }
-    currentRole = null;
+  authModule.onAuthStateChanged(kioskAuth, (user) => {
+    kioskUser = user;
     notify();
-    // Se reintenta la sesión anónima del kiosco sin romper la aplicación.
-    try {
-      await authModule.setPersistence(auth, authModule.browserLocalPersistence);
-      await authModule.signInAnonymously(auth);
-    } catch {
-      // Sin sesión anónima el kiosco sigue visible; el fallo se informará al
-      // intentar validar un código.
-    }
+  });
+
+  authModule.onAuthStateChanged(adminAuth, async (user) => {
+    adminUser = user;
+    adminRole = user ? await readRole(user) : null;
+    notify();
   });
 }
 
-/** Inicia sesión como administrador. */
+/**
+ * Configura el dispositivo iniciando sesión con la cuenta de kiosco.
+ * Se hace UNA vez con internet; después la sesión queda guardada y no se
+ * vuelve a pedir la contraseña.
+ */
+export async function configureDevice(email, password) {
+  const [{ auth }, authModule] = await Promise.all([
+    getKioskFirebase(),
+    import('firebase/auth'),
+  ]);
+  await authModule.setPersistence(auth, authModule.browserLocalPersistence);
+  const credential = await authModule.signInWithEmailAndPassword(auth, email, password);
+  const role = await readRole(credential.user);
+  if (role !== ROLES.KIOSCO) {
+    // Si la cuenta no es de kiosco se revierte, para no dejar una sesión de
+    // administración persistida en la tablet.
+    await authModule.signOut(auth);
+    throw Object.assign(new Error('La cuenta no tiene rol de kiosco.'), { code: 'app/not-kiosk' });
+  }
+  return credential.user;
+}
+
+/** Cierra la sesión del dispositivo (queda "sin configurar"). */
+export async function unconfigureDevice() {
+  const [{ auth }, authModule] = await Promise.all([
+    getKioskFirebase(),
+    import('firebase/auth'),
+  ]);
+  await authModule.signOut(auth);
+}
+
+/** Inicia sesión como administrador (independiente del kiosco). */
 export async function loginAdmin(email, password) {
   const [{ auth }, authModule] = await Promise.all([
-    getFirebase(),
+    getAdminFirebase(),
     import('firebase/auth'),
   ]);
   await authModule.setPersistence(auth, authModule.browserSessionPersistence);
   const credential = await authModule.signInWithEmailAndPassword(auth, email, password);
+  const role = await readRole(credential.user);
+  if (role !== ROLES.ADMIN && role !== ROLES.SUPERVISOR) {
+    await authModule.signOut(auth);
+    throw Object.assign(
+      new Error('Esta cuenta no tiene permiso de administración.'),
+      { code: 'app/not-staff' },
+    );
+  }
+  adminUser = credential.user;
+  adminRole = role;
+  notify();
   return credential.user;
 }
 
-/** Cierra la sesión del administrador y restaura la sesión anónima del kiosco. */
+/** Cierra la sesión de administración y destruye su instancia de Firebase. */
 export async function logoutAdmin() {
-  const [{ auth }, authModule] = await Promise.all([
-    getFirebase(),
-    import('firebase/auth'),
-  ]);
-  await authModule.setPersistence(auth, authModule.browserLocalPersistence);
-  await authModule.signOut(auth);
-  await authModule.signInAnonymously(auth);
+  try {
+    const [{ auth }, authModule] = await Promise.all([
+      getAdminFirebase(),
+      import('firebase/auth'),
+    ]);
+    await authModule.signOut(auth);
+  } catch {
+    // Si Firestore ya estaba terminado, se sigue con la limpieza.
+  }
+  adminUser = null;
+  adminRole = null;
+  await disposeAdminFirebase();
+  notify();
+}
+
+
+/** Extrae el rol de los custom claims del token. */
+async function readRole(user) {
+  try {
+    const token = await user.getIdTokenResult();
+    const claim = token?.claims?.role;
+    return typeof claim === 'string' ? claim : null;
+  } catch {
+    return null;
+  }
 }

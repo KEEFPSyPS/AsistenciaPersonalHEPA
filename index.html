@@ -46,6 +46,12 @@
         Sin conexión: puedes seguir registrando; se enviará al reconectar.
       </p>
 
+      <!-- Dispositivo sin configurar: el registro no se habilita hasta configurarlo -->
+      <div class="device-warning" id="device-unconfigured" role="alert" hidden>
+        <strong>Dispositivo sin configurar.</strong>
+        <span>Inicia sesión con la cuenta de este kiosco desde “Administración” usando internet. Después funcionará sin conexión.</span>
+      </div>
+
       <!-- Aviso de nueva versión: nunca recarga sola y respeta el registro en curso -->
       <div class="version-banner" id="version-banner" role="status" aria-live="polite" hidden>
         <span>Hay una nueva versión disponible.</span>
@@ -171,6 +177,7 @@
             <div>
               <h1 id="admin-title" class="admin-header__title">Administración</h1>
               <p class="admin-header__user" id="admin-user">—</p>
+              <p class="admin-header__role" id="admin-role" aria-live="polite">—</p>
             </div>
           </div>
           <div class="admin-header__actions">
@@ -222,9 +229,9 @@
           <div class="filters__actions">
             <button type="button" class="btn btn--primary" data-action="apply-filters">Filtrar</button>
             <button type="button" class="btn btn--ghost" data-action="clear-filters">Limpiar</button>
-            <button type="button" class="btn btn--success" data-action="export-excel">Excel</button>
-            <button type="button" class="btn btn--danger" data-action="export-pdf">PDF</button>
-            <button type="button" class="btn btn--info" data-action="share-logs">Compartir</button>
+            <button type="button" class="btn btn--success" data-action="export-excel" data-require-admin>Excel</button>
+            <button type="button" class="btn btn--danger" data-action="export-pdf" data-require-admin>PDF</button>
+            <button type="button" class="btn btn--info" data-action="share-logs" data-require-admin>Compartir</button>
           </div>
         </div>
 
@@ -404,6 +411,32 @@
         <button type="button" class="btn btn--ghost" data-action="confirm-cancel">Cancelar</button>
         <button type="button" class="btn btn--danger" data-action="confirm-accept" id="dialog-accept">Eliminar</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ============================ ANULACIÓN CON MOTIVO ============================ -->
+  <div id="modal-cancel" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cancel-title" aria-describedby="cancel-help">
+    <div class="modal modal--narrow">
+      <button type="button" class="modal__close btn-icon" data-action="close-modal" aria-label="Cerrar">Cerrar</button>
+      <h2 id="cancel-title" class="modal__title">Anular registro</h2>
+      <p id="cancel-help" class="modal__text">
+        El registro no se borra: se marca como anulado y queda constancia del motivo.
+        Esta acción no se puede deshacer.
+      </p>
+      <form id="cancel-form" class="form" novalidate>
+        <div class="field">
+          <label class="field__label" for="cancel-reason">Motivo de la anulación</label>
+          <input id="cancel-reason" class="field__input" name="motivo" type="text" maxlength="200"
+                 required minlength="5" placeholder="Ej. Registro duplicado por doble escaneo"
+                 aria-describedby="cancel-reason-help cancel-error">
+          <p id="cancel-reason-help" class="field__help">Mínimo 5 caracteres. Aparecerá en el reporte.</p>
+          <p id="cancel-error" class="field__error" role="alert" hidden></p>
+        </div>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" id="cancel-abort">Cancelar</button>
+          <button type="submit" class="btn btn--danger" id="cancel-accept">Anular registro</button>
+        </div>
+      </form>
     </div>
   </div>
 

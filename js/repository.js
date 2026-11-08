@@ -13,7 +13,7 @@
  * lectura de UN documento (`getDoc`) y nunca consulta la colección, de modo
  * que las reglas de la Fase 5 puedan negar `list` al rol kiosco.
  */
-import { getFirebase, isOnline } from './firebase.js';
+import { getAdminFirebase, getKioskFirebase, isOnline } from './firebase.js';
 import {
   auditPath,
   kioskIndexPath,
@@ -28,14 +28,23 @@ import {
 } from './paths.js';
 import { SYNC_STATUS } from './config.js';
 import { dayKeyOf } from './utils/format.js';
-import { getPersonShortName, normalizeCode } from './utils/id.js';
+import { createUuid, getPersonShortName, normalizeCode } from './utils/id.js';
 
 /**
- * Obtiene Firestore y sus helpers en un solo lugar.
- * El SDK se carga de forma diferida la primera vez que se usa.
+ * Firestore del KIOSCO y sus helpers (para escribir asistencias y leer
+ * personas por código). El kiosco usa la app con caché persistente.
  */
 async function fs() {
-  const [{ db }, module] = await Promise.all([getFirebase(), import('firebase/firestore')]);
+  const [{ db }, module] = await Promise.all([getKioskFirebase(), import('firebase/firestore')]);
+  return { db, ...module };
+}
+
+/**
+ * Firestore de ADMINISTRACIÓN (lecturas de panel, gestión de personas,
+ * correcciones y auditoría). Instancia separada con caché en memoria.
+ */
+async function adminFs() {
+  const [{ db }, module] = await Promise.all([getAdminFirebase(), import('firebase/firestore')]);
   return { db, ...module };
 }
 
@@ -76,7 +85,7 @@ function toLog(snapshot) {
 
 /** Escucha en vivo la lista de personas (solo panel de administración). */
 export async function subscribePeople(onData, onError) {
-  const { db, collection, limit, onSnapshot, orderBy, query } = await fs();
+  const { db, collection, limit, onSnapshot, orderBy, query } = await adminFs();
   const listQuery = query(collection(db, ...peoplePath()), orderBy('name'), limit(1000));
   return onSnapshot(
     listQuery,
@@ -133,7 +142,7 @@ function toIndexEntry(person) {
  */
 export async function createPerson(data) {
   const code = normalizeCode(data.code);
-  const helpers = await fs();
+  const helpers = await adminFs();
   const { db, doc, serverTimestamp, writeBatch } = helpers;
   const personRef = doc(db, ...personPath(code));
   const batch = writeBatch(db);
@@ -159,7 +168,7 @@ export async function createPerson(data) {
 /** Actualiza los datos básicos de una persona y el índice del kiosco. */
 export async function updatePerson(code, data) {
   const normalized = normalizeCode(code);
-  const helpers = await fs();
+  const helpers = await adminFs();
   const { db, doc, writeBatch } = helpers;
   const batch = writeBatch(db);
   batch.update(doc(db, ...personPath(normalized)), {
@@ -185,7 +194,7 @@ export async function updatePerson(code, data) {
  */
 export async function deletePerson(code) {
   const normalized = normalizeCode(code);
-  const helpers = await fs();
+  const helpers = await adminFs();
   const { db, collection, doc, getDocs, writeBatch } = helpers;
   const [permits, leaves] = await Promise.all([
     getDocs(collection(db, ...permitsPath(normalized))),
@@ -203,7 +212,7 @@ export async function deletePerson(code) {
 /* --------------------------- Permisos / incapacidades --------------------------- */
 
 async function subscribeSubcollection(pathArray, type, dateField, onData, onError) {
-  const { db, collection, onSnapshot } = await fs();
+  const { db, collection, onSnapshot } = await adminFs();
   return onSnapshot(
     collection(db, ...pathArray),
     (snapshot) => {
@@ -227,7 +236,7 @@ export function subscribeLeaves(code, onData, onError) {
 
 /** Crea un permiso en la subcolección de la persona. */
 export async function createPermit(code, data) {
-  const { db, addDoc, collection, serverTimestamp } = await fs();
+  const { db, addDoc, collection, serverTimestamp } = await adminFs();
   return addDoc(collection(db, ...permitsPath(normalizeCode(code))), {
     motivo: data.motivo,
     fecha: data.fecha,
@@ -237,7 +246,7 @@ export async function createPermit(code, data) {
 
 /** Crea una incapacidad en la subcolección de la persona. */
 export async function createLeave(code, data) {
-  const { db, addDoc, collection, serverTimestamp } = await fs();
+  const { db, addDoc, collection, serverTimestamp } = await adminFs();
   return addDoc(collection(db, ...leavesPath(normalizeCode(code))), {
     tipo: data.tipo,
     inicio: data.inicio,
@@ -248,13 +257,13 @@ export async function createLeave(code, data) {
 
 /** Elimina un permiso por id de documento (nunca por índice). */
 export async function deletePermit(code, permitId) {
-  const { db, deleteDoc, doc } = await fs();
+  const { db, deleteDoc, doc } = await adminFs();
   await deleteDoc(doc(db, ...permitPath(normalizeCode(code), permitId)));
 }
 
 /** Elimina una incapacidad por id de documento (nunca por índice). */
 export async function deleteLeave(code, leaveId) {
-  const { db, deleteDoc, doc } = await fs();
+  const { db, deleteDoc, doc } = await adminFs();
   await deleteDoc(doc(db, ...leavePath(normalizeCode(code), leaveId)));
 }
 
@@ -262,7 +271,7 @@ export async function deleteLeave(code, leaveId) {
 
 /** Escucha los registros de asistencia más recientes (solo administración). */
 export async function subscribeLogs(onData, onError, maxRows = 1000) {
-  const { db, collection, limit, onSnapshot, orderBy, query } = await fs();
+  const { db, collection, limit, onSnapshot, orderBy, query } = await adminFs();
   const logsQuery = query(collection(db, ...logsPath()), orderBy('clientTs', 'desc'), limit(maxRows));
   return onSnapshot(
     logsQuery,
@@ -343,10 +352,37 @@ export async function retryLog(logId, log) {
   });
 }
 
-/** Elimina un registro (solo administración; en Fase 5 pasa a auditoría). */
-export async function deleteLog(logId) {
-  const { db, deleteDoc, doc } = await fs();
-  await deleteDoc(doc(db, ...logPath(logId)));
+/**
+ * Anula un registro de asistencia con MOTIVO (nunca lo borra).
+ *
+ * Los registros de asistencia son inmutables: la corrección se guarda en
+ * `attendance_corrections` y el panel muestra el registro tachado con su
+ * motivo. Requiere rol admin (lo valida también la regla).
+ *
+ * @param {string} logId id del registro a anular
+ * @param {string} motivo motivo obligatorio (mínimo 5 caracteres)
+ * @param {{uid: string}} actor usuario que anula
+ */
+export async function cancelLog(logId, motivo, actor) {
+  const { db, doc, serverTimestamp, setDoc } = await adminFs();
+  const correctionId = createUuid();
+  await setDoc(doc(db, 'attendance_corrections', correctionId), {
+    logId,
+    motivo,
+    by: actor.uid,
+    ts: serverTimestamp(),
+  });
+  return correctionId;
+}
+
+/** Escucha las anulaciones para pintar los registros tachados. */
+export async function subscribeCorrections(onData, onError) {
+  const { db, collection, onSnapshot } = await adminFs();
+  return onSnapshot(
+    collection(db, 'attendance_corrections'),
+    (snapshot) => onData(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))),
+    (error) => onError?.(error),
+  );
 }
 
 /* ------------------------ Índice del kiosco (Fase 3) ------------------------ */
@@ -363,7 +399,7 @@ export async function readKioskIndex() {
 
 /** Escribe el índice mínimo del kiosco (se usará desde el panel en Fase 3). */
 export async function writeKioskIndex(people) {
-  const { db, doc, serverTimestamp, setDoc } = await fs();
+  const { db, doc, serverTimestamp, setDoc } = await adminFs();
   await setDoc(doc(db, ...kioskIndexPath()), {
     updatedAt: serverTimestamp(),
     people,
@@ -372,13 +408,27 @@ export async function writeKioskIndex(people) {
 
 /* -------------------------------- Auditoría -------------------------------- */
 
-/** Escribe una entrada en la bitácora de auditoría. */
-export async function writeAudit(entry) {
-  const { db, addDoc, collection, serverTimestamp } = await fs();
-  await addDoc(collection(db, ...auditPath()), {
-    ...entry,
+/**
+ * Escribe una entrada en la bitácora de auditoría (solo admin).
+ *
+ * Los valores sensibles NUNCA se guardan: solo el nombre de los campos que
+ * cambiaron. El servidor valida `actorUid`, `actorEmail` y `ts`.
+ *
+ * @param {{action: string, targetPath?: string, changedFields?: string[]}} entry
+ * @param {{uid: string, email: string}} actor
+ */
+export async function writeAudit(entry, actor) {
+  const { db, doc, serverTimestamp, setDoc } = await adminFs();
+  const auditId = createUuid();
+  const changedFields = Array.isArray(entry.changedFields) ? entry.changedFields.slice(0, 20) : [];
+  await setDoc(doc(db, 'audit_log', auditId), {
+    actorUid: actor.uid,
+    actorEmail: actor.email ?? '',
+    action: entry.action,
+    targetPath: entry.targetPath ?? '',
+    changedFields,
     ts: serverTimestamp(),
-    clientTs: Date.now(),
   });
+  return auditId;
 }
 

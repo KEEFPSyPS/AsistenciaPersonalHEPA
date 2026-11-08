@@ -31,12 +31,13 @@ export function actionIcon(actionId) {
 }
 
 /** Plantilla de una fila de registro de asistencia. */
-export function logRowMarkup(log, { showDelete = true, permitsText = '' } = {}) {
+export function logRowMarkup(log, { showDelete = true, permitsText = '', correction = null } = {}) {
   const tone = ACTIONS[log.action]?.tone ?? 'neutral';
   const originLabel = log.origin === 'manual' ? 'Manual' : 'QR';
   const pending = log.syncStatus === 'pending';
+  const canceled = Boolean(correction);
   return `
-    <li class="log-row" data-action="${escapeHtml(log.action)}">
+    <li class="log-row${canceled ? ' log-row--canceled' : ''}" data-action="${escapeHtml(log.action)}">
       <span class="log-row__icon log-row__icon--${escapeHtml(tone)}">${actionIcon(log.action)}</span>
       <div class="log-row__main">
         <p class="log-row__name">${escapeHtml(log.personName)}</p>
@@ -45,13 +46,19 @@ export function logRowMarkup(log, { showDelete = true, permitsText = '' } = {}) 
           <span class="dot">·</span>${escapeHtml(actionLabel(log.action))}
           <span class="badge badge--origin">${originLabel}</span>
           ${pending ? `<span class="badge badge--pending">${icon('sync', 'icon icon--xs')} Pendiente</span>` : ''}
+          ${canceled ? `<span class="badge badge--inactive">${icon('alert', 'icon icon--xs')} Anulado</span>` : ''}
         </p>
+        ${canceled
+          ? `<p class="log-row__note log-row__note--canceled">Motivo: ${escapeHtml(correction.motivo ?? '')}</p>`
+          : ''}
         ${permitsText ? `<p class="log-row__note">${escapeHtml(permitsText)}</p>` : ''}
       </div>
       <div class="log-row__side">
         <p class="log-row__time">${escapeHtml(formatTime(log.clientTs))}</p>
         <p class="log-row__date">${escapeHtml(formatDate(log.clientTs))}</p>
-        ${showDelete ? `<button type="button" class="btn-icon btn-icon--danger" data-action="delete-log" data-id="${escapeHtml(log.id)}" aria-label="Eliminar registro de ${escapeHtml(log.personName)}" title="Eliminar registro">${icon('trash', 'icon')}</button>` : ''}
+        ${showDelete && !canceled
+          ? `<button type="button" class="btn-icon btn-icon--danger" data-action="delete-log" data-id="${escapeHtml(log.id)}" aria-label="Anular registro de ${escapeHtml(log.personName)}" title="Anular con motivo">${icon('alert', 'icon')}</button>`
+          : ''}
       </div>
     </li>`;
 }
