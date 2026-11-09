@@ -16,6 +16,7 @@
     "test:rules": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.rules.config.js\"",
     "emu": "firebase emulators:start --only auth,firestore --project demo-hepa",
     "seed": "node scripts/seed-emulator.mjs",
+    "seed:users": "node scripts/seed-emulator-users.mjs",
     "css": "node tools/build-css.mjs",
     "verify:encoding": "node tools/check-encoding.mjs",
     "deploy:prod": "node scripts/guard-deploy.mjs todos",
@@ -23,6 +24,8 @@
     "deploy:firestore": "node scripts/guard-deploy.mjs firestore",
     "claims": "node scripts/set-claims.mjs",
     "verify:prod": "node scripts/verify-production.mjs",
+    "backup": "node scripts/backup-export.mjs",
+    "verify:access": "firebase emulators:exec --only firestore --project demo-hepa \"node scripts/verify-access.mjs\"",
     "test:all": "npm run test && npm run test:rules"
   },
   "dependencies": {

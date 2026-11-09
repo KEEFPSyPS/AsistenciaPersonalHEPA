@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "asistenciabecarioshepa"
+    "default": "asistenciabecarioshepa",
+    "production": "asistenciabecarioshepa"
   }
 }

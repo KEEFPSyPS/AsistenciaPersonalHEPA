@@ -10,6 +10,18 @@ dist-emu/
 .env.local
 .env.*.local
 
+# Respaldos de la base de datos (contienen datos personales)
+respaldos/
+respaldos-test/
+
+# Credenciales locales de administración (NUNCA al repositorio)
+scripts/accounts.local.json
+serviceAccount*.json
+*-adminsdk-*.json
+
+# Documentación de reversión pegada por el operador
+rules-backup/*.pegado.txt
+
 # Firebase
 .firebase/
 firebase-debug.log
