@@ -27,6 +27,7 @@
     "verify:prod": "node scripts/verify-production.mjs",
     "backup": "node scripts/backup-export.mjs",
     "verify:access": "firebase emulators:exec --only firestore --project demo-hepa \"node scripts/verify-access.mjs\"",
+    "test:scripts": "firebase emulators:exec --only firestore --project demo-hepa \"node scripts/test-production-scripts.mjs\"",
     "test:all": "npm run test && npm run test:rules"
   },
   "dependencies": {

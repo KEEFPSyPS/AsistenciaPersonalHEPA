@@ -20,6 +20,26 @@ import path from 'node:path';
 const PROD_PROJECT = 'asistenciabecarioshepa';
 const args = process.argv.slice(2);
 
+/**
+ * Rutas históricas que se exploran ADEMÁS de las que devuelve Firestore.
+ *
+ * Firestore no lista documentos «fantasma» (los que solo tienen subcolecciones),
+ * y la app anterior creaba exactamente eso. Estas rutas se leen directamente.
+ * El comodín `*` se resuelve listando la colección padre.
+ */
+const EXTRA_PATH_PATTERNS = [
+  'artifacts/public/data/employees',
+  'artifacts/public/data/logs',
+  'artifacts/public/data/reports',
+];
+
+/**
+ * Identificadores de aplicación que se prueban cuando la colección `artifacts`
+ * no devuelve ningún documento (porque sus hijos son «fantasma»).
+ * Se puede añadir más con `--app-id <id>`.
+ */
+const KNOWN_APP_IDS = [];
+
 /** Lee el valor de `--clave valor`. */
 function arg(name, fallback = null) {
   const index = args.indexOf('--' + name);
@@ -30,6 +50,41 @@ const projectId = arg('project', PROD_PROJECT);
 const outRoot = arg('out', 'respaldos');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const outDir = path.join(outRoot, stamp);
+
+/*
+ * Salvaguarda de objetivo (se ejecuta antes de importar el Admin SDK).
+ *
+ * Reglas:
+ *   1. Sin `--confirmo-respaldo-de-produccion` SOLO se admite un proyecto demo.
+ *   2. `FIRESTORE_EMULATOR_HOST` definido con un proyecto que no es demo es una
+ *      combinación contradictoria: alguien cree estar en local y apunta a un
+ *      proyecto con nombre real. Se aborta.
+ */
+const isDemoProject = projectId.startsWith('demo-');
+const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
+
+if (emulatorHost && !isDemoProject) {
+  console.error('\n⛔ Combinación contradictoria: FIRESTORE_EMULATOR_HOST está definido');
+  console.error('   (' + emulatorHost + ') pero el proyecto "' + projectId + '" no es de pruebas.');
+  console.error('   Un proyecto real nunca se usa con el emulador.\n');
+  process.exit(1);
+}
+
+const targetsProduction = projectId === PROD_PROJECT && !emulatorHost;
+if (!isDemoProject && !targetsProduction) {
+  console.error('\n⛔ Proyecto no esperado: "' + projectId + '".');
+  console.error('   Este script solo admite el proyecto de producción (' + PROD_PROJECT + ')');
+  console.error('   o un proyecto de pruebas con prefijo "demo-".\n');
+  process.exit(1);
+}
+if (targetsProduction && !args.includes('--confirmo-respaldo-de-produccion')) {
+  console.error('\n⛔ Respaldo bloqueado: apunta al proyecto de producción (' + PROD_PROJECT + ').');
+  console.error('   Contra producción SOLO se ejecuta con autorización explícita:\n');
+  console.error('     node scripts/backup-export.mjs --confirmo-respaldo-de-produccion\n');
+  console.error('   Para probarlo en local, con los emuladores activos:');
+  console.error('     FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node scripts/backup-export.mjs --project demo-hepa\n');
+  process.exit(1);
+}
 
 /** Contadores por ruta, para el resumen final. */
 const counts = new Map();
@@ -49,7 +104,16 @@ function toPlain(value) {
   return value;
 }
 
-/** Recorre una colección recursivamente usando `listCollections()`. */
+/**
+ * Recorre una colección recursivamente.
+ *
+ * AVISO IMPORTANTE: Firestore NO devuelve en las consultas los documentos que
+ * solo tienen subcolecciones y ningún campo propio («documentos fantasma»).
+ * La app anterior guardaba así (`artifacts/{appId}/public/data/...`), de modo
+ * que un recorrido ingenuo perdería esos datos. Además de lo que devuelve
+ * Firestore, `main()` explora las rutas conocidas de `EXTRA_PATHS` con
+ * `collection(...)` directa, que sí funciona aunque el padre no se liste.
+ */
 async function walkCollection(collectionRef, route) {
   const snapshot = await collectionRef.get();
   counts.set(route, (counts.get(route) ?? 0) + snapshot.size);
@@ -66,18 +130,39 @@ async function walkCollection(collectionRef, route) {
   return documents;
 }
 
-/** Punto de entrada. */
-async function main() {
-  const isProduction = projectId === PROD_PROJECT && !process.env.FIRESTORE_EMULATOR_HOST;
-  if (isProduction && !args.includes('--confirmo-respaldo-de-produccion')) {
-    console.error('\n⛔ Respaldo bloqueado: apunta al proyecto de producción (' + PROD_PROJECT + ').');
-    console.error('   Contra producción SOLO se ejecuta con autorización explícita:\n');
-    console.error('     node scripts/backup-export.mjs --confirmo-respaldo-de-produccion\n');
-    console.error('   Para probarlo en local, con los emuladores activos:');
-    console.error('     FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node scripts/backup-export.mjs --project demo-hepa\n');
-    process.exit(1);
+/**
+ * Recorre una ruta concreta aunque su padre no aparezca en `listCollections()`.
+ * Se usa para las rutas históricas conocidas.
+ */
+async function walkKnownPath(db, pathString) {
+  const segments = pathString.split('/').filter(Boolean);
+  // Último segmento = colección; los anteriores = documentos.
+  const collectionId = segments[segments.length - 1];
+  const documentPath = segments.slice(0, -1);
+
+  let ref = db.collection(collectionId);
+  if (documentPath.length > 0) {
+    ref = db.doc(documentPath.join('/')).collection(collectionId);
   }
 
+  const snapshot = await ref.get();
+  if (snapshot.size === 0) return null;
+
+  counts.set(pathString, snapshot.size);
+  const documents = [];
+  for (const docSnapshot of snapshot.docs) {
+    const subcollections = {};
+    const childCollections = await docSnapshot.ref.listCollections();
+    for (const child of childCollections) {
+      subcollections[child.id] = await walkCollection(child, pathString + '/' + docSnapshot.id + '/' + child.id);
+    }
+    documents.push({ id: docSnapshot.id, data: toPlain(docSnapshot.data()), subcollections });
+  }
+  return documents;
+}
+
+/** Punto de entrada. */
+async function main() {
   console.log('\nRespaldo de ' + projectId + ' → ' + outDir + '\n');
 
   const { initializeApp, applicationDefault } = await import('firebase-admin/app');
@@ -98,6 +183,30 @@ async function main() {
   const tree = {};
   for (const collectionRef of rootCollections) {
     tree[collectionRef.id] = await walkCollection(collectionRef, collectionRef.id);
+  }
+
+  /*
+   * Rutas históricas de la app anterior (`artifacts/{appId}/public/data/...`).
+   * Se exploran por separado porque los documentos intermedios suelen no tener
+   * campos propios y Firestore no los devuelve en las consultas normales.
+   * Para cada appId encontrado se leen las colecciones de datos conocidas.
+   */
+  const appIds = new Set();
+  const artifactsSnapshot = await db.collection('artifacts').get();
+  for (const doc of artifactsSnapshot.docs) appIds.add(doc.id);
+  // Si `artifacts` tampoco aparece, se prueban los ids vistos en el pasado.
+  if (appIds.size === 0) {
+    for (const appId of KNOWN_APP_IDS) appIds.add(appId);
+  }
+
+  for (const appId of appIds) {
+    for (const suffix of EXTRA_PATH_PATTERNS) {
+      const fullPath = 'artifacts/' + appId + '/' + suffix.replace(/^artifacts\//, '');
+      const found = await walkKnownPath(db, fullPath);
+      if (found) {
+        tree[appId + '-' + suffix.split('/').pop()] = found;
+      }
+    }
   }
 
   for (const name of Object.keys(tree)) {

@@ -39,8 +39,28 @@ const outDir = 'respaldos-borrados';
  * SALVAGUARDA (antes de importar nada): contra el proyecto de producción este
  * script NO se ejecuta sin autorización explícita. Se comprueba aquí arriba a
  * propósito, para que ni siquiera se inicialice el Admin SDK.
+ *
+ * Además se rechaza:
+ *   · un proyecto que no sea de producción ni de pruebas (prefijo `demo-`)
+ *   · `FIRESTORE_EMULATOR_HOST` con un proyecto que no es demo (contradicción)
  */
-const targetsProduction = projectId === PROD_PROJECT && !process.env.FIRESTORE_EMULATOR_HOST;
+const isDemoProject = projectId.startsWith('demo-');
+const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
+
+if (emulatorHost && !isDemoProject) {
+  console.error('\n⛔ Combinación contradictoria: FIRESTORE_EMULATOR_HOST está definido');
+  console.error('   (' + emulatorHost + ') pero el proyecto "' + projectId + '" no es de pruebas.');
+  console.error('   Un proyecto real nunca se usa con el emulador.\n');
+  process.exit(1);
+}
+
+const targetsProduction = projectId === PROD_PROJECT && !emulatorHost;
+if (!isDemoProject && !targetsProduction) {
+  console.error('\n⛔ Proyecto no esperado: "' + projectId + '".');
+  console.error('   Este script solo admite el proyecto de producción (' + PROD_PROJECT + ')');
+  console.error('   o un proyecto de pruebas con prefijo "demo-".\n');
+  process.exit(1);
+}
 if (targetsProduction && !confirmed) {
   console.error(`\n⛔ Bloqueado: este script apunta a producción (${PROD_PROJECT}).`);
   console.error('   Aquí NO se lee ni se escribe nada sin autorización explícita.\n');

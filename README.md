@@ -137,6 +137,7 @@ npm run test            # unitarias: código, anti-duplicado, cola offline, ento
 npm run test:rules      # reglas de Firestore contra el emulador
 npm run test:all        # las dos
 npm run verify:access   # 21 comprobaciones del modelo de acceso
+npm run test:scripts    # 27 comprobaciones de los scripts de producción
 node tools/check-contrast.mjs                            # contraste AA
 node tools/check-encoding.mjs                            # UTF-8 sin BOM
 node tools/test-responsive.mjs http://127.0.0.1:4173/    # capturas + desbordamiento
@@ -187,6 +188,7 @@ npm run deploy:prod -- --confirmo-despliegue-a-produccion
 El script pide la bandera explícita: es la protección contra publicar por error.
 
 | `npm run verify:access` | Verifica el modelo de acceso contra el emulador |
+| `npm run test:scripts` | Pruebas de los scripts de respaldo y limpieza (emulador) |
 | `npm run verify:encoding` | Comprueba que todo esté en UTF-8 sin BOM |
 | `npm run verify:prod` | **Solo lectura**: reglas publicadas, claims e índices |
 | `npm run claims` | Asigna el rol (claim) a una cuenta |

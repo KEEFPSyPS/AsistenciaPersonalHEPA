@@ -24,7 +24,27 @@ Proyecto único: **`asistenciabecarioshepa`** · Sitio: <https://asistenciabecar
 Estas tareas **no afectan** a la versión anterior que sigue en producción y
 pueden hacerse cualquier día.
 
-### 1.1 Comprobar si Cloud Storage está habilitado
+### 1.1 Comprobar que Hosting está activado y existe el sitio
+
+⚠️ **Esta es la PRIMERA publicación.** Hoy `https://asistenciabecarioshepa.web.app`
+muestra **«Site Not Found»**, así que hay que confirmar que Hosting está
+activado antes de la ventana:
+
+1. **Firebase Console → Build → Hosting**. Si es la primera vez, la consola
+   ofrece **«Comenzar»** (activar Hosting). Actívalo.
+2. Comprueba que existe el sitio por defecto:
+
+```bash
+firebase hosting:sites:list --project asistenciabecarioshepa
+```
+
+Debe aparecer `asistenciabecarioshepa`. Si no aparece, créalo desde la consola o
+con `firebase hosting:sites:create`.
+
+> Si Hosting **no** está activado, `npm run deploy:prod` fallará en el destino
+> `hosting`. Actívalo **antes** de la ventana de cambio.
+
+### 1.2 Comprobar si Cloud Storage está habilitado
 
 `npm run deploy:prod` incluye el destino `storage` **solo si el proyecto tiene
 un bucket**. Si no lo tiene, el script lo omite automáticamente y el despliegue
@@ -49,7 +69,7 @@ firebase projects:buckets:list --project asistenciabecarioshepa
 > `hosting` + `firestore` **en el mismo comando** y verificar inmediatamente
 > después. Si algo falla a medias, ver la sección 5.
 
-### 1.2 Desplegar los índices compuestos varios días antes
+### 1.3 Desplegar los índices compuestos varios días antes
 
 `firestore.indexes.json` **sí contiene índices compuestos** (siete):
 
@@ -76,7 +96,7 @@ firebase deploy --only firestore:indexes --project asistenciabecarioshepa
 Después, en **Firebase Console → Firestore → Índices**, confirma que los siete
 aparecen en estado **«Habilitado»** antes de la ventana de cambio.
 
-### 1.3 Guardar las reglas actuales (para poder revertir)
+### 1.4 Guardar las reglas actuales (para poder revertir)
 
 1. Abre **Firebase Console → Firestore Database → pestaña «Reglas»**.
 2. Selecciona **todo** el texto del editor y cópialo.
@@ -85,16 +105,20 @@ aparecen en estado **«Habilitado»** antes de la ventana de cambio.
 
 Ese archivo es la vía principal de reversión.
 
-### 1.4 Comprobar que existe una versión anterior de Hosting
+### 1.5 Historial de versiones de Hosting (primera publicación)
+
+⚠️ **Esta es la primera publicación, así que NO hay versión anterior.** El
+historial estará vacío y `firebase hosting:rollback` **no aplicará**.
 
 Antes de la ventana, entra en **Firebase Console → Hosting → pestaña «Release
-history»** (Historial de versiones) y confirma que hay **al menos una versión
-anterior** del sitio.
+history»** y confirma:
 
-- Si el sitio **nunca** se ha desplegado, `hosting:rollback` fallará y la única
-  reversión posible sería volver a desplegar la app anterior desde `main`.
+- Si el historial está **vacío** (lo esperado): no hay rollback posible. Para
+  revertir el hosting habrá que **deshabilitar el sitio** (ver 5.3).
+- Si por alguna razón **ya existiera una versión** publicada: anota su fecha para
+  reconocerla y entonces sí podrás usar el rollback.
 
-### 1.5 Respaldo de los datos
+### 1.6 Respaldo de los datos
 
 ```bash
 gcloud auth application-default login
@@ -112,7 +136,7 @@ antiguas como `artifacts/…`) y escribe un resumen de conteos por ruta.
 Guarda la carpeta `respaldos/<fecha>/` **fuera del repositorio**: contiene datos
 personales. Anota los conteos para compararlos después.
 
-### 1.6 Verificar los métodos de acceso en Authentication
+### 1.7 Verificar los métodos de acceso en Authentication
 
 En **Firebase Console → Authentication → Sign-in method**:
 
@@ -121,7 +145,7 @@ En **Firebase Console → Authentication → Sign-in method**:
 - [ ] **Anónimo** sigue **habilitado** (la app anterior lo usa; se desactiva al
       final, en 2.9).
 
-### 1.7 Crear las cuentas y asignar los roles
+### 1.8 Crear las cuentas y asignar los roles
 
 Se pueden crear ya: la app anterior no las usa y no le afectan.
 
@@ -142,7 +166,7 @@ npm run claims -- --email admin-anterior@hepa.mx --role admin
 npm run claims -- --email admin-anterior@hepa.mx --show   # comprobar
 ```
 
-### 1.8 Ensayo de `verify:prod` (solo lectura, requiere autorización)
+### 1.9 Ensayo de `verify:prod` (solo lectura, requiere autorización)
 
 Ejecuta el verificador **antes** de la ventana:
 
@@ -159,7 +183,7 @@ anteriores) y demuestra que la herramienta compara de verdad.
 - ⛔ Si dijera que **sí coinciden** antes de desplegar, algo va mal: el proyecto
   apuntado no es el esperado o las reglas ya estaban publicadas.
 
-### 1.9 Verificar la configuración local
+### 1.10 Verificar la configuración local
 
 ```bash
 npm run test            # 89 pruebas unitarias
@@ -168,7 +192,7 @@ npm run verify:access   # 21 comprobaciones de acceso
 npm run build           # debe terminar con "17 chunks coherentes con el modo prod"
 ```
 
-### 1.10 Comprobar el sitio de Hosting
+### 1.11 Comprobar los sitios de Hosting
 
 ```bash
 firebase hosting:sites:list --project asistenciabecarioshepa
@@ -220,10 +244,16 @@ Ese comando:
 
 ```bash
 npm run verify:prod
+npm run test:scripts     # los scripts de respaldo y limpieza funcionan
 ```
 
-Ahora **debe reportar que las reglas publicadas coinciden**. Si sigue diciendo
-que no coinciden, **detente y revisa antes de continuar**.
+`verify:prod` **debe reportar que las reglas publicadas coinciden**. Si sigue
+diciendo que no coinciden, **detente y revisa antes de continuar**.
+
+`test:scripts` comprueba contra el emulador que `backup-export` y
+`cleanup-test-data` se comportan bien (recorrido de rutas antiguas y nuevas,
+conteos, simulación sin borrar, borrado limitado a `PRUEBA-*`, salvaguardas y
+que los archivos no quedan truncados). Se puede ejecutar antes de la ventana.
 
 ### 2.5 Prueba de humo rápida (5 minutos)
 
@@ -243,44 +273,30 @@ Con personas de prueba creadas con el prefijo **`PRUEBA-`**:
 > **No es motivo para bloquear el despliegue.**
 
 
-### 2.6 Dispositivos que usaron la versión anterior ⚠️ IMPORTANTE
+### 2.6 Dispositivos que usaron la app anterior desde OTRA dirección (opcional)
 
-La app anterior tenía **su propio service worker** (`/sw.js`, versión 2.0), que
-hacía `skipWaiting()` en la instalación y `clients.claim()` en la activación, y
-guardaba sus propios cachés (`hepa-static-v2`, `hepa-dynamic-v2`).
+**Esta sección es opcional y normalmente NO aplica.**
 
-**Qué implica eso** (verificado en `git show main:sw.js`):
+En este dominio (`asistenciabecarioshepa.web.app`) **no hay nada publicado** —hoy
+muestra «Site Not Found»—, así que **no existe ningún service worker viejo en
+este origen**: no hay cachés antiguas que limpiar ni versiones mezcladas que
+resolver.
 
-- El service worker viejo **toma el control de inmediato** cuando se instala uno
-  nuevo, **sin esperar** a que se cierren las pestañas. Un dispositivo con la
-  versión anterior podría quedar con una mezcla de cachés viejos y archivos
-  nuevos, y **fallar de formas difíciles de diagnosticar** (pantalla en blanco,
-  versión antigua que no se actualiza, errores al cargar módulos).
-- Los cachés del SW viejo **no se borran solos** con el nuevo: el nuevo usa
-  `cleanupOutdatedCaches()` de Workbox, que limpia solo sus propios cachés
-  (`workbox-precache-*`), no los `hepa-*-v2`.
-- **El nombre y la ruta coinciden**: viejo y nuevo son ambos `/sw.js`, así que
-  el navegador lo detecta como **actualización del mismo registro** (no como un
-  SW adicional). Es lo correcto, pero también significa que no pueden convivir:
-  el nuevo sustituye al viejo en el mismo registro.
+Solo si algún equipo abrió la app anterior desde **otra dirección** (por ejemplo
+una vista previa de AI Studio, otro hosting o un `localhost` distinto), ese
+equipo sí tendrá un service worker y cachés propios **de ese otro origen**. En
+tal caso, y solo para los equipos en esa situación:
 
-**Por eso, en CADA tablet y celular que haya usado la app anterior**, antes de
-configurar el kiosco:
-
-1. **Desinstalar la PWA vieja**: mantener pulsado el icono → *Desinstalar*
-   (o *Quitar de la pantalla de inicio*).
-2. **Cerrar Chrome por completo** (no basta con cerrar la pestaña): abre el
-   conmutador de aplicaciones y desliza Chrome hacia arriba para cerrarlo del
-   todo.
-3. **Borrar los datos del sitio**:
+1. Desinstalar la PWA antigua (mantener pulsado el icono → *Desinstalar*).
+2. Cerrar Chrome por completo (conmutador de aplicaciones → deslizar hacia
+   arriba).
+3. Borrar los datos del sitio **de ese otro dominio**:
    Chrome → **⋮** → *Configuración* → *Configuración de sitios* → *Todos los
-   sitios* → `asistenciabecarioshepa.web.app` → **Borrar y restablecer**.
-4. **Abrir de nuevo** `https://asistenciabecarioshepa.web.app`.
-5. **Solo entonces** configurar el kiosco con su cuenta (paso 2.7).
+   sitios* → (el dominio antiguo) → **Borrar y restablecer**.
+4. Abrir `https://asistenciabecarioshepa.web.app` y configurar el kiosco (2.7).
 
-> Hazlo también en el celular del encargado y en cualquier equipo donde alguien
-> haya abierto la app anterior «para ver qué tal». Un solo dispositivo sin
-> limpiar puede reportar fallos que no existen.
+> No hace falta limpiar nada en el dominio de producción: es la primera vez que
+> se publica ahí.
 
 ### 2.7 Configurar los kioscos (con la interfaz real)
 
@@ -440,6 +456,11 @@ captura de pantalla) en la bitácora de la ventana de cambio.
 
 ## 5. Reversión
 
+> **Contexto:** esta es la **primera publicación** en este dominio. Revertir no
+> "devuelve la app anterior" a este sitio (aquí nunca hubo una): significa
+> **retirar la versión nueva** y, si hace falta, **restablecer las reglas
+> anteriores** para el prototipo que las usaba desde otra dirección.
+
 ### Cuándo revertir
 
 | Síntoma | ¿Revertir? |
@@ -462,8 +483,11 @@ Es la forma más rápida y no depende de la CLI:
 5. Comprueba en el **Simulador** que el anónimo vuelve a poder leer (es lo
    esperado con las reglas anteriores).
 
-> **El proveedor anónimo sigue ACTIVO** (el paso 2.9 no se ejecutó), así que la
-> app anterior vuelve a funcionar en cuanto se publican las reglas antiguas.
+> **El proveedor anónimo sigue ACTIVO** (el paso 2.9 no se ejecutó). Volver a las
+> reglas anteriores **no** hace reaparecer ninguna app en este dominio (aquí nunca
+> hubo nada publicado): solo restablece los permisos que esperaba el prototipo
+> anterior, por si alguien lo ejecutaba desde otra dirección contra este mismo
+> proyecto de Firestore.
 
 ### 5.2 Volver a las reglas anteriores (vía alternativa: CLI)
 
@@ -487,14 +511,37 @@ git checkout -- firestore.rules
 > ⚠️ `firebase.rules` está **congelado** y versionado: el paso 4 devuelve el
 > archivo a su estado aprobado. No hagas commit del cambio temporal.
 
-### 5.3 Volver al hosting anterior
+### 5.3 Revertir el hosting (primera publicación: no hay rollback)
+
+**Esta es la primera publicación, así que `hosting:rollback` no aplica**: no hay
+versión anterior a la que volver.
+
+**Vía principal — deshabilitar el sitio** (deja de servir la app nueva):
+
+```bash
+firebase hosting:disable --project asistenciabecarioshepa
+```
+
+El sitio vuelve a mostrar «Site Not Found», igual que antes de la ventana. Es la
+opción correcta si algo saliera mal y prefieres que nadie use la versión nueva
+mientras lo investigas.
+
+> Para volver a publicar más adelante: `firebase hosting:enable --project asistenciabecarioshepa`
+> y después el despliegue normal.
+
+**Vía alternativa — solo si existe una versión anterior**
+
+Si en 1.5 viste que **ya había** versiones publicadas (no es el caso hoy):
 
 ```bash
 firebase hosting:rollback --project asistenciabecarioshepa
 ```
 
-Requiere que exista una versión anterior (comprobado en 1.4). La consola ofrece
-lo mismo en **Hosting → Release history → Rollback**.
+La consola ofrece lo mismo en **Hosting → Release history → Rollback**.
+
+> **Nota importante:** si Hosting nunca ha estado habilitado en el proyecto,
+> `hosting:disable` tampoco aplica. En ese escenario, revertir es simplemente
+> **no desplegar** (o, si ya se desplegó, despublicar desde la consola).
 
 ### 5.4 Restaurar datos (solo si se borró algo por error)
 
@@ -553,7 +600,7 @@ firebase hosting:sites:list --project asistenciabecarioshepa
 gcloud auth application-default login
 node scripts/backup-export.mjs --confirmo-respaldo-de-produccion --out respaldos
 npm run claims -- --email admin@hepa.mx --role admin
-npm run test && npm run test:rules && npm run verify:access
+npm run test && npm run test:rules && npm run verify:access && npm run test:scripts
 npm run build
 npm run verify:prod          # debe decir "NO coinciden" (ensayo)
 
@@ -561,15 +608,13 @@ npm run verify:prod          # debe decir "NO coinciden" (ensayo)
 npm run deploy:prod -- --confirmo-despliegue-a-produccion
 npm run verify:prod          # ahora debe decir "coinciden"
 #   prueba de humo (2.5)
-#   limpiar CADA dispositivo que usó la versión anterior (2.6)
-#   configurar los kioscos (2.7)
+#   configurar los kioscos (2.7)   [2.6 solo si usaron la app desde otro dominio]
 node scripts/cleanup-test-data.mjs --confirmo-borrado-de-pruebas
 #   Simulador de reglas (3.1)
 #   desactivar el proveedor anónimo en la consola (2.9)
 
 # ---- Reversión (si hace falta) ----
 #   reglas: pegar rules-backup/REGLAS-ANTERIORES-*.rules en la consola y publicar
-firebase hosting:rollback --project asistenciabecarioshepa
+#   hosting (primera publicación, sin rollback): retirar la versión nueva
+firebase hosting:disable --project asistenciabecarioshepa
 ```
-
-- Anota la fecha de la versión anterior para reconocerla si hay que revertir.
