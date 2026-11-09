@@ -190,6 +190,8 @@ El script pide la bandera explícita: es la protección contra publicar por erro
 | `npm run verify:access` | Verifica el modelo de acceso contra el emulador |
 | `npm run test:scripts` | Pruebas de los scripts de respaldo y limpieza (emulador) |
 | `npm run verify:encoding` | Comprueba que todo esté en UTF-8 sin BOM |
+| `npm run integrity:check` | Verifica cabeceras de Hosting, índices y hashes aprobados |
+| `npm run integrity:update` | **Solo el responsable**: actualiza los hashes tras aprobar un cambio |
 | `npm run verify:prod` | **Solo lectura**: reglas publicadas, claims e índices |
 | `npm run claims` | Asigna el rol (claim) a una cuenta |
 
@@ -350,6 +352,34 @@ Falta alguna variable `VITE_FIREBASE_*` en `.env.local`, o el `projectId` no es
 - Asistencias, anulaciones y auditoría **inmutables** desde el cliente.
 - App Check con reCAPTCHA v3 (modo monitor por ahora).
 - CSP estricta, HSTS y cabeceras de seguridad en Hosting.
+
+### Integridad de los archivos críticos
+
+Tres archivos de configuración están protegidos por `integrity.manifest.json`
+(hashes SHA-256 aprobados):
+
+| Archivo | Qué protege |
+|---|---|
+| `firebase.json` | Cabeceras de seguridad (CSP, HSTS, COOP…) y cachés de Hosting |
+| `firestore.indexes.json` | Los 7 índices compuestos |
+| `firestore.rules` | Reglas de seguridad (**congelado**) |
+
+La verificación **aborta** el despliegue, las pruebas de scripts y las de acceso
+si alguno cambia o si `firebase.json` pierde una cabecera:
+
+```bash
+npm run integrity:check     # comprobar
+```
+
+Si un cambio está **aprobado**, el responsable actualiza los hashes:
+
+```bash
+npm run integrity:update
+git diff integrity.manifest.json   # revisar y commitear a mano
+```
+
+> Herramientas como `firebase init` pueden reescribir `firebase.json`. Este
+> chequeo lo detecta de inmediato en lugar de publicar sin cabeceras.
 
 El detalle completo, los riesgos residuales y los pasos manuales en la consola
 están en **[docs/SEGURIDAD.md](docs/SEGURIDAD.md)**.

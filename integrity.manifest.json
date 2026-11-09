@@ -1,0 +1,15 @@
+{
+  "comentario": "Hashes aprobados de los archivos críticos. Solo el responsable debe actualizar este archivo con \"npm run integrity:update\" tras revisar los cambios.",
+  "actualizado": "2026-11-09",
+  "files": {
+    "firebase.json": {
+      "sha256": "dcb98e674c83ec8a415d165960f285e937dd8a0174c85e49f3538902f1591fe0"
+    },
+    "firestore.indexes.json": {
+      "sha256": "53ce82e53f660cb221451dd953c5054f9b1e05512bfebfced2f2a2782741353f"
+    },
+    "firestore.rules": {
+      "sha256": "d34e474f99d3b76a6cd8f8f2614afa97650ba32e4b69d52ba921992a341a2982"
+    }
+  }
+}

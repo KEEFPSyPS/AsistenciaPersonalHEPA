@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { checkIntegrity } from './integrity-check.mjs';
 
 const CONFIRM_FLAG = '--confirmo-despliegue-a-produccion';
 const PROD_PROJECT = 'asistenciabecarioshepa';
@@ -80,16 +81,13 @@ function isStorageEnabled() {
 
 /** Comprobaciones de configuración y reglas. */
 function checkProjectFiles() {
-  const problems = [];
+  const problems = checkIntegrity();
 
   const configPath = path.join(root, 'firebase.json');
   if (!fs.existsSync(configPath)) {
     problems.push('No existe firebase.json.');
   } else {
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    if ((config?.firestore?.rules ?? '') !== 'firestore.rules') {
-      problems.push(`firebase.json apunta a "${config?.firestore?.rules}" en lugar de "firestore.rules".`);
-    }
     if ((config?.storage?.rules ?? '') !== 'storage.rules') {
       problems.push('firebase.json no apunta a storage.rules.');
     }

@@ -74,6 +74,14 @@ async function expectAllowed(name, operation) {
 async function main() {
   await assertEmulator();
 
+  /* ------------------ Integridad de archivos críticos ------------------ */
+  console.log('\n─ Integridad de archivos críticos ─');
+  const { checkIntegrity } = await import('./integrity-check.mjs');
+  const integrityProblems = checkIntegrity();
+  check('firebase.json, índices y reglas íntegros',
+    integrityProblems.length === 0,
+    integrityProblems[0]?.slice(0, 80) ?? 'sin problemas');
+
   const { initializeTestEnvironment } = await import('@firebase/rules-unit-testing');
   const fs = await import('node:fs');
   const { doc, getDoc, getDocs, collection, setDoc, deleteDoc, serverTimestamp } = await import('firebase/firestore');

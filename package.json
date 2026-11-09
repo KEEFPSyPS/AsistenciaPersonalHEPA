@@ -20,6 +20,8 @@
     "seed:users": "node scripts/seed-emulator-users.mjs",
     "css": "node tools/build-css.mjs",
     "verify:encoding": "node tools/check-encoding.mjs",
+    "integrity:check": "node scripts/integrity-check.mjs",
+    "integrity:update": "node scripts/integrity-update.mjs",
     "deploy:prod": "node scripts/guard-deploy.mjs todos",
     "deploy:hosting": "node scripts/guard-deploy.mjs hosting",
     "deploy:firestore": "node scripts/guard-deploy.mjs firestore",

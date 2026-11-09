@@ -186,22 +186,36 @@ async function main() {
     Boolean(folder) && fs.existsSync(path.join(folder, 'resumen-conteos.txt')));
 
   if (manifest) {
+    /*
+     * Se comparan los conteos de la RUTA, no los totales de la base: el
+     * emulador puede tener otras personas (del seed) y la prueba no debe
+     * depender de eso. Solo interesan las rutas que esta prueba siembra.
+     */
     const expected = {
-      employees: 2,
       'employees/PRUEBA-01/permisos': 1,
-      artifacts: 1,
-      attendance_logs: 1,
     };
     let countsOk = true;
     for (const route of Object.keys(expected)) {
       const actual = manifest.counts[route];
-      // Las rutas con 0 documentos pueden no aparecer en el manifiesto.
-      if (actual === undefined && expected[route] === 0) continue;
       if (actual !== expected[route]) {
         countsOk = false;
         console.log('        ' + route + ': esperado ' + expected[route] + ', obtenido ' + actual);
       }
     }
+
+    // Las personas de prueba deben estar incluidas en el conteo de employees.
+    const employeesCount = manifest.counts.employees ?? 0;
+    if (employeesCount < 2) {
+      countsOk = false;
+      console.log('        employees: esperado al menos 2 (PRUEBA-01 y PRUEBA-02), obtenido ' + employeesCount);
+    }
+
+    // La ruta antigua debe aparecer con al menos 1 documento.
+    if ((manifest.counts.artifacts ?? 0) < 1) {
+      countsOk = false;
+      console.log('        artifacts: se esperaba al menos 1 documento');
+    }
+
     check('los conteos por ruta coinciden con los datos sembrados', countsOk);
   }
 
@@ -244,7 +258,14 @@ async function main() {
     'índice: ' + (indexCodes.join(', ') || '(vacío)'));
 
   /* ================== 6) Integridad de los scripts ================== */
-  console.log('\n─ Integridad de los archivos ─');
+  console.log('\n─ Integridad de los archivos críticos ─');
+  const { checkIntegrity } = await import('./integrity-check.mjs');
+  const integrityProblems = checkIntegrity();
+  check('firebase.json, índices y reglas íntegros (hashes y cabeceras)',
+    integrityProblems.length === 0,
+    integrityProblems[0]?.slice(0, 80) ?? 'sin problemas');
+
+  console.log('\n─ Integridad de los scripts de producción ─');
   const productionScripts = ['scripts/backup-export.mjs', 'scripts/cleanup-test-data.mjs'];
   for (const script of productionScripts) {
     const source = fs.readFileSync(script, 'utf8');
