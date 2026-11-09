@@ -54,6 +54,30 @@ function checkBuildArtifact() {
   return problems;
 }
 
+/**
+ * Comprueba si Cloud Storage para Firebase está habilitado en el proyecto.
+ *
+ * Se consulta el bucket por defecto con la CLI. Si el comando falla o no
+ * devuelve un bucket utilizable, se considera NO habilitado y el despliegue
+ * omite el destino `storage` (así no falla por un servicio que no se usa).
+ * @returns {boolean}
+ */
+function isStorageEnabled() {
+  const result = spawnSync(
+    process.platform === 'win32' ? 'npx.cmd' : 'npx',
+    ['firebase', 'projects:buckets:list', '--project', PROD_PROJECT, '--json'],
+    { encoding: 'utf8', shell: true },
+  );
+  if (result.status !== 0 || !result.stdout) return false;
+  try {
+    const parsed = JSON.parse(result.stdout);
+    const buckets = parsed?.result ?? parsed?.buckets ?? [];
+    return Array.isArray(buckets) && buckets.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Comprobaciones de configuración y reglas. */
 function checkProjectFiles() {
   const problems = [];
@@ -152,8 +176,20 @@ if (buildProblems.length > 0) {
 }
 console.log('▶ Artefacto verificado: sin señales del modo emulador.');
 
-// 3) Despliegue real.
-const only = target === 'todos' ? 'hosting,firestore,storage' : target;
+// 3) Storage solo se despliega si está habilitado en el proyecto. Si no lo
+//    está, se omite el destino para que el despliegue NO falle.
+let includesStorage = false;
+if (target === 'todos') {
+  includesStorage = isStorageEnabled();
+  console.log(includesStorage
+    ? '▶ Storage habilitado: se incluye en el despliegue.'
+    : '▶ Storage NO habilitado en el proyecto: se omite "storage" (reglas sin publicar).');
+}
+
+const targets = target === 'todos'
+  ? ['hosting', 'firestore', ...(includesStorage ? ['storage'] : [])]
+  : [target];
+const only = targets.join(',');
 console.log(`\n▶ Desplegando ${only} en ${PROD_PROJECT}…\n`);
 const result = spawnSync(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',

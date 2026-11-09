@@ -110,11 +110,23 @@ async function main() {
   }
   console.log(`Permisos: ${subCounts.permisos} · Incapacidades: ${subCounts.incapacidades}`);
 
+  /* --------------------- Índice del kiosco (settings) --------------------- */
+  // El índice guarda un resumen de las personas; si no se limpia, el kiosco
+  // seguiría aceptando códigos PRUEBA-* sin conexión.
+  const kioskIndexRef = db.doc('settings/kiosk_index');
+  const kioskIndexSnap = await kioskIndexRef.get();
+  const indexPeople = kioskIndexSnap.exists ? (kioskIndexSnap.data().people ?? []) : [];
+  const indexTestPeople = indexPeople.filter((person) => String(person.code ?? '').startsWith(TEST_PREFIX));
+  console.log(`Índice del kiosco: ${indexPeople.length} entradas, ${indexTestPeople.length} con prefijo "${TEST_PREFIX}"`);
+  if (indexTestPeople.length > 0) {
+    console.log(`  Se quitarían del índice: ${indexTestPeople.map((person) => person.code).join(', ')}`);
+  }
+
   const totalDocs = testPeople.length + testLogs.length + testCorrections.length
-    + subCounts.permisos + subCounts.incapacidades;
+    + subCounts.permisos + subCounts.incapacidades + indexTestPeople.length;
 
   if (!confirmed) {
-    console.log(`\nSimulación: se borrarían ${totalDocs} documentos.`);
+    console.log(`\nSimulación: se borrarían ${totalDocs} documentos (incluye ${indexTestPeople.length} entradas del índice del kiosco).`);
     console.log('   Para borrar de verdad, repite con: --confirmo-borrado-de-pruebas\n');
     process.exit(0);
   }
@@ -145,8 +157,20 @@ async function main() {
     deleted += 1;
   }
 
-  console.log(`✅ Borrados ${deleted} documentos de prueba.\n`);
-  console.log('   Recuerda: el panel del kiosco debe refrescar su índice (se actualiza solo al entrar como admin).\n');
+  console.log(`✅ Borrados ${deleted} documentos de prueba.`);
+
+  // Actualizar el índice del kiosco (sin las personas de prueba).
+  if (indexTestPeople.length > 0) {
+    const remaining = indexPeople.filter((person) => !String(person.code ?? '').startsWith(TEST_PREFIX));
+    const { Timestamp } = await import('firebase-admin/firestore');
+    await kioskIndexRef.set(
+      { updatedAt: Timestamp.now(), people: remaining, updatedBy: 'cleanup-test-data' },
+      { merge: true },
+    );
+    console.log(`   Índice del kiosco actualizado: ${remaining.length} entradas (quitadas ${indexTestPeople.length}).`);
+  }
+
+  console.log('\n   El kiosco descargará el índice nuevo al reconectar o al abrir como admin.\n');
 }
 
 main().catch((error) => {
