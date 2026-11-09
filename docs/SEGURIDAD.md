@@ -314,79 +314,79 @@ npm run claims -- --email admin@hepa.mx --show
 
 ---
 
-## 9. Plan de despliegue por etapas (SIN ejecutar)
+## 9. Plan de despliegue (alcance final)
 
-> **Este plan no se ejecuta en la Fase 5.** Requiere aprobación explícita y
-> coordinación de ventana de cambio, porque la app anterior usa **acceso
-> anónimo**, que las reglas nuevas bloquean.
+> **No se ejecuta nada sin aprobación explícita.** El procedimiento completo
+> está en **[docs/DESPLIEGUE.md](DESPLIEGUE.md)**.
 
-### Etapa 0 — Respaldo (obligatorio, antes de todo)
+**No hay proyecto de staging**: todo se despliega en el único proyecto
+(`asistenciabecarioshepa`). Los datos antiguos de ese proyecto **no se migran ni
+se borran**: quedan donde están e inaccesibles para las reglas nuevas.
+
+### Etapa 1 — Antes de la ventana (sin riesgo)
+
+1. Copiar las reglas vigentes a `rules-backup/` (ver el README de esa carpeta).
+2. `node scripts/backup-export.mjs --confirmo-respaldo-de-produccion --out respaldos`.
+3. Crear las cuentas de Authentication y asignar claims (`npm run claims`).
+   El **proveedor anónimo sigue ACTIVO** hasta el final.
+4. `npm run test && npm run test:rules && npm run verify:access`.
+5. `npm run verify:prod` (cuando exista autorización para consultar metadatos).
+
+### Etapa 2 — La ventana (reglas + índices + hosting JUNTOS)
+
+**Si se despliega primero el hosting**, la app nueva necesita las reglas nuevas.
+**Si se despliega primero las reglas**, la app **anterior** (anónima) deja de
+funcionar de inmediato. Por eso van en la misma operación:
 
 ```powershell
-gcloud firestore export gs://<bucket-de-respaldo>/hepa-pre-despliegue `
-  --collection-ids=employees,attendance_logs,audit_log `
-  --project=asistenciabecarioshepa
+npm run deploy:prod -- --confirmo-despliegue-a-produccion
+npm run verify:prod
+# prueba de humo de 10 minutos (ver docs/DESPLIEGUE.md §3.5)
 ```
 
-1. Guardar también una copia del archivo de reglas vigente.
-2. Verificar que el export se puede **importar** en un proyecto de prueba.
+### Etapa 3 — Cierre
 
-### Etapa 1 — Canal de vista previa (sin tocar producción)
+1. `node scripts/cleanup-test-data.mjs --confirmo-borrado-de-pruebas`.
+2. Configurar cada tablet con su cuenta de kiosco.
+3. **Desactivar el proveedor anónimo** (solo cuando todo lo anterior funcione).
+4. App Check: dejarlo en **monitor** y pasar a *Enforce* días después.
 
-```powershell
-firebase hosting:channel:deploy preview-seguridad --expires 7d
-```
-
-1. Abrir la URL del canal y comprobar: instalación PWA, registro de un check,
-   panel admin, exportación y modo avión.
-2. **Aviso:** el canal usa el mismo proyecto y las mismas reglas, así que la
-   prueba real requiere desplegar las reglas (Etapa 2) o usar un proyecto de
-   staging.
-
-### Etapa 2 — Ventana de cambio (reglas + hosting JUNTOS)
-
-**Si se despliega primero el hosting**, la app nueva necesita claims y reglas
-nuevas. **Si se despliega primero las reglas**, la app **vieja** (anónima) deja
-de funcionar de inmediato. Por eso van en la misma ventana:
-
-1. Crear cuentas y asignar claims (§8.1, §8.2).
-2. Configurar el dispositivo del kiosco con su cuenta (una vez, con internet).
-3. `node scripts/guard-deploy.mjs todos --confirmo-despliegue-a-produccion`
-   (reglas de Firestore, Storage y hosting en una sola operación).
-4. Verificar en producción: login, registro manual, sincronización offline,
-   panel admin y exportación.
-5. Avisar a los usuarios: la URL no cambia; solo hay que recargar.
-
-### Etapa 3 — Reversión
+### Etapa 4 — Reversión
 
 | Qué | Cómo | Tiempo |
 |---|---|---|
-| Hosting | Firebase Hosting → *Release history* → **Rollback** | inmediato |
-| Reglas | Republicar la copia de la Etapa 0 con `firebase deploy --only firestore:rules` | minutos |
+| Hosting | `firebase hosting:rollback --project asistenciabecarioshepa` | inmediato |
+| Reglas | Republicar la copia de `rules-backup/` con `firebase deploy --only firestore:rules` | minutos |
 | Claims | `npm run claims -- --email … --clear` | segundos |
-| Datos | `gcloud firestore import` del export (solo si hubo corrupción) | según volumen |
+| Datos | Reimportar desde `respaldos/<fecha>/` con el Admin SDK | según volumen |
 
-### Etapa 4 — Después del despliegue
-
-- [ ] Revisar `audit_log` los primeros días.
-- [ ] Confirmar que App Check no muestra tráfico no verificado creciente.
-- [ ] Eliminar los canales de vista previa vencidos.
+> El proveedor anónimo **sigue activo**, así que la app anterior vuelve a
+> funcionar sin más cambios tras la reversión.
 
 ---
 
 ## 10. Verificación automática
 
 ```powershell
-npm run test:rules    # 64 pruebas de reglas contra el emulador
-npm test              # pruebas unitarias
-npm run test:all      # ambas
+npm run test          # 89 pruebas unitarias
+npm run test:rules    # 90 pruebas de reglas contra el emulador
+npm run verify:access # 21 comprobaciones del modelo de acceso (emulador)
+npm run test:all      # ambas suites
 node scripts/guard-deploy.mjs hosting   # debe ABORTAR sin la bandera
 ```
 
-Las pruebas de reglas cubren: sin autenticación (todo denegado), proveedor
-anónimo (todo denegado), usuario sin rol y con rol desconocido (todo
-denegado), colección desconocida (denegada), supervisor sin incapacidades,
-kiosco sin permisos ni incapacidades ni escritura, admin sin poder modificar
-ni borrar asistencias/correcciones/auditoría, `clientTs` futuro y pasado
-remoto, campo extra, campo faltante y `ts` distinto de `request.time`.
+Las pruebas de reglas y `verify:access` cubren: sin autenticación (todo
+denegado), proveedor anónimo (todo denegado), usuario sin rol y con rol
+desconocido (todo denegado), colección desconocida (denegada), supervisor sin
+incapacidades, kiosco sin permisos ni incapacidades ni escritura y **sin
+`list`**, admin sin poder modificar ni borrar asistencias/correcciones/auditoría,
+`clientTs` futuro y pasado remoto, campo extra, campo faltante, `ts` distinto de
+`request.time`, `personId` con `/` o en minúsculas y una segunda anulación del
+mismo registro.
+
+### Pruebas que NO se hacen desde scripts
+
+Las comprobaciones contra la base **real** se hacen con el **Simulador de reglas**
+de la consola de Firebase (Firestore → Reglas → Simulador), siguiendo la tabla de
+[docs/DESPLIEGUE.md §1](DESPLIEGUE.md). Así ningún script toca producción.
 
