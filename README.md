@@ -72,6 +72,7 @@ cp .env.example .env.local       # Linux / macOS
 | `npm run build` | Build de **producción** en `dist/` |
 | `npm run build:emu` | Build para **emuladores** en `dist-emu/` |
 | `npm run tablet` | Build con emuladores + preview para probar en una tablet real |
+| `npm run tablet:full` | **Todo en uno** para la tablet: emuladores + datos + build + preview |
 | `npm run test` | Pruebas unitarias (Vitest) |
 | `npm run test:rules` | Pruebas de las reglas de Firestore |
 | `npm run test:all` | Ambas suites |

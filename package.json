@@ -11,6 +11,7 @@
     "build:emu": "node tools/build-css.mjs && node scripts/build.mjs emu",
     "preview": "vite preview",
     "tablet": "npm run build:emu && node scripts/tablet-serve.mjs",
+    "tablet:full": "node scripts/tablet-full.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rules": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.rules.config.js\"",

@@ -43,7 +43,15 @@ console.log(`
 
 const preview = spawn(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',
-  ['vite', 'preview', '--outDir', 'dist-emu', '--port', String(PREVIEW_PORT), '--strictPort'],
+  [
+    'vite', 'preview',
+    '--outDir', 'dist-emu',
+    '--port', String(PREVIEW_PORT),
+    '--strictPort',
+    // Solo localhost: el acceso de la tablet es EXCLUSIVAMENTE por el reenvío
+    // de puertos por USB, nunca por la red local.
+    '--host', '127.0.0.1',
+  ],
   { stdio: 'inherit', shell: true },
 );
 

@@ -20,7 +20,18 @@ tráfico se reenvía por USB hasta el PC.
 - Chrome de escritorio actualizado.
 - Cable USB de datos (no solo de carga).
 
-### 1.2 Levantar emuladores y datos de prueba
+### 1.2 Un solo comando (recomendado)
+
+```bash
+npm run tablet:full
+```
+
+Ese comando hace **todo** en orden: arranca los emuladores, espera a que estén
+listos, crea las cuentas de prueba con sus roles, siembra los datos ficticios,
+construye el build con emuladores y sirve la app en `http://localhost:4173`
+(solo localhost). Al pulsar `Ctrl+C` se apaga todo.
+
+### 1.3 Paso a paso (si prefieres controlar cada parte)
 
 **Terminal 1:**
 
@@ -44,7 +55,7 @@ npm run seed:users     # cuentas de prueba con sus claims
 npm run seed           # 10 personas, permisos e incapacidades
 ```
 
-### 1.3 Servir el build con emuladores
+**Terminal 3** — servir el build con emuladores:
 
 ```bash
 npm run tablet
