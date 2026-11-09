@@ -21,7 +21,16 @@ import { avatarMarkup } from '../ui/render.js';
 import { isOnline } from '../firebase.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
 import { clearLocalIndex } from '../offline/kioskIndex.js';
-import { cameraConstraints, cameraErrorMessage, getSavedCameraId, listCameras, saveCameraId } from '../pwa/camera.js';
+import {
+  cameraConstraintChain,
+  cameraErrorMessage,
+  chooseCamera,
+  clearSavedCameraId,
+  detectPlatform,
+  getSavedCameraId,
+  listCameras,
+  saveCameraId,
+} from '../pwa/camera.js';
 import { hasUpdate, applyUpdate, setUpdateGuard } from '../pwa/register-sw.js';
 
 /** Estado interno de la vista. */
@@ -33,6 +42,8 @@ const view = {
   person: null,
   origin: ORIGINS.MANUAL,
   scanner: null,
+  /** `true` cuando el usuario alternó a la cámara trasera en este dispositivo. */
+  backCamera: false,
   timers: { feedback: null, idle: null, lockout: null },
 };
 
@@ -162,16 +173,28 @@ function scheduleIdleReset() {
 /* -------------------------------- Escáner QR -------------------------------- */
 
 /** Detiene la cámara si está activa. */
-export async function stopScanner() {
+export async function stopScanner({ keepFace = false } = {}) {
   const scanner = view.scanner;
   view.scanner = null;
-  if (!scanner) return;
-  try {
-    if (scanner.isScanning) await scanner.stop();
-    await scanner.clear();
-  } catch {
-    // La cámara ya estaba detenida o el navegador la liberó.
+  if (scanner) {
+    try {
+      if (scanner.isScanning) await scanner.stop();
+      await scanner.clear();
+    } catch {
+      // La cámara ya estaba detenida o el navegador la liberó.
+    }
   }
+  // Se detienen también las pistas que hayan quedado abiertas en el contenedor:
+  // cambiar de cámara sin liberar la anterior deja el dispositivo ocupado.
+  const reader = typeof document !== 'undefined' ? document.getElementById('qr-reader') : null;
+  if (reader) {
+    reader.querySelectorAll('video').forEach((video) => {
+      const stream = video.srcObject;
+      if (stream?.getTracks) stream.getTracks().forEach((track) => track.stop());
+      video.srcObject = null;
+    });
+  }
+  if (!keepFace) showFace('actions');
 }
 
 /** Activa la cámara para el check seleccionado. */
@@ -179,31 +202,50 @@ async function startScanner() {
   showFace('scan');
   try {
     const { Html5Qrcode } = await import('html5-qrcode');
-    const deviceId = getSavedCameraId();
-    view.scanner = new Html5Qrcode('qr-reader', {
-      verbose: false,
-      formatsToSupport: undefined,
-      useBarCodeDetectorIfSupported: true,
-    });
+
+    // 1) Listar cámaras (pide permiso la primera vez para tener etiquetas).
+    const cameras = await listCameras();
+    // 2) Elegir la cámara de ESTE dispositivo con la lógica pura.
+    const saved = getSavedCameraId();
+    const selection = chooseCamera(cameras, detectPlatform(), saved);
+    const facingMode = view.backCamera ? 'environment' : 'user';
+    const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode });
+
     const config = { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 };
-    try {
-      await view.scanner.start(cameraConstraints(deviceId), config, (decodedText) => {
-        void handleScan(decodedText);
-      });
-    } catch (error) {
-      // Si la cámara guardada ya no existe, se reintenta con la de por defecto.
-      if (deviceId && (error?.name === 'NotFoundError' || error?.name === 'OverconstrainedError')) {
-        await stopScanner();
+    const onDecoded = (decodedText) => {
+      void handleScan(decodedText);
+    };
+
+    // 3) Probar los constraints EN CASCADA hasta que uno funcione.
+    //    Siempre se detiene el intento anterior antes de probar el siguiente.
+    let started = false;
+    let lastError = null;
+    for (const constraint of chain) {
+      try {
+        await stopScanner({ keepFace: true });
         view.scanner = new Html5Qrcode('qr-reader', { verbose: false });
-        await view.scanner.start(cameraConstraints(''), config, (decodedText) => {
-          void handleScan(decodedText);
-        });
-        showToast('La cámara guardada no está disponible. Se usó la predeterminada.', 'warning');
-      } else {
-        throw error;
+        await view.scanner.start(constraint, config, onDecoded);
+        started = true;
+        break;
+      } catch (error) {
+        lastError = error;
+        await stopScanner({ keepFace: true });
+        // Un error de permiso o de cámara ocupada no se reintenta:
+        // ninguna configuración distinta lo va a resolver.
+        if (error?.name === 'NotAllowedError' || error?.name === 'NotReadableError') {
+          throw error;
+        }
       }
     }
-    void refreshCameraList();
+
+    if (!started) throw lastError ?? new Error('NoCameraFound');
+
+    // Si la preferencia guardada ya no sirve, se limpia sin molestar.
+    if (saved && selection.source !== 'saved' && selection.deviceId !== saved) {
+      clearSavedCameraId();
+    }
+
+    await refreshCameraList();
   } catch (error) {
     await stopScanner();
     showToast(cameraErrorMessage(error), 'warning');
@@ -216,14 +258,18 @@ async function startScanner() {
 async function refreshCameraList() {
   const select = byId('camera-select');
   if (!select) return;
-  const cameras = await listCameras();
+  const cameras = await listCameras({ requestPermission: false });
   if (cameras.length < 2) {
     setHidden(select, true);
     return;
   }
   const saved = getSavedCameraId();
+  const current = saved || chooseCamera(cameras, detectPlatform(), saved).deviceId;
   select.innerHTML = cameras
-    .map((camera) => `<option value="${camera.deviceId}" ${camera.deviceId === saved ? 'selected' : ''}>${camera.label}</option>`)
+    .map((camera) => {
+      const label = escapeHtml(camera.label);
+      return `<option value="${escapeHtml(camera.deviceId)}" ${camera.deviceId === current ? 'selected' : ''}>${label}</option>`;
+    })
     .join('');
   setHidden(select, false);
 }
@@ -616,13 +662,37 @@ export function initKiosco(handlers = {}) {
     }
   });
 
-  // Selector de cámara: recuerda la elegida en este dispositivo.
+  // Selector de cámara: recuerda la elegida SOLO en este dispositivo.
   byId('camera-select')?.addEventListener('change', async (event) => {
-    const deviceId = event.target.value;
-    saveCameraId(deviceId);
+    const deviceId = event.target.value || '';
+    if (deviceId) saveCameraId(deviceId);
+    else clearSavedCameraId();
     showToast('Cámara actualizada', 'success');
-    await stopScanner();
+    await stopScanner({ keepFace: true });
     await startScanner();
+  });
+
+  // Botón para volver a la elección automática (borra la preferencia).
+  root.querySelector('[data-action="camera-auto"]')?.addEventListener('click', async () => {
+    clearSavedCameraId();
+    view.backCamera = false;
+    showToast('Cámara automática activada', 'success');
+    await stopScanner({ keepFace: true });
+    await startScanner();
+  });
+
+  // Botón para alternar frontal ↔ trasera (solo tiene efecto en móviles).
+  root.querySelector('[data-action="camera-flip"]')?.addEventListener('click', async () => {
+    view.backCamera = !view.backCamera;
+    clearSavedCameraId();
+    showToast(view.backCamera ? 'Cámara trasera' : 'Cámara frontal', 'info');
+    await stopScanner({ keepFace: true });
+    await startScanner();
+  });
+
+  // Si se conecta o desconecta una cámara, se refresca la lista del selector.
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+    void refreshCameraList();
   });
 
   // Teclado físico: escribe sobre la pantalla de tecleo aunque el foco se pierda.

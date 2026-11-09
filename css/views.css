@@ -150,6 +150,31 @@
   width: min(100%, 20rem);
 }
 
+/*
+ * Fila del selector de cámara: el desplegable y los botones "Voltear" y
+ * "Usar cámara automática". Se acomoda en pantallas estrechas sin desbordar.
+ */
+.camera-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.camera-picker-row .camera-picker {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.camera-picker-row .btn--sm {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding-inline: var(--space-3);
+  font-size: var(--text-sm);
+}
+
 /* --------------------------------- Kiosco --------------------------------- */
 
 /*

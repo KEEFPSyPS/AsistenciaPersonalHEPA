@@ -1,9 +1,12 @@
 /**
  * Cámara: selección de dispositivo, permisos y mensajes claros en español.
  *
- * Una tablet fija suele usar la cámara frontal, así que se recuerda la
- * última cámara elegida en localStorage. Si algo falla, el registro manual
- * por código debe seguir funcionando (nunca se bloquea el kiosco).
+ * Cada dispositivo usa SU PROPIA cámara: la preferencia se guarda solo en el
+ * localStorage de ese dispositivo y se identifica por `deviceId`. Nunca se
+ * comparte ni se sincroniza.
+ *
+ * La lógica de elección vive en `chooseCamera()`, una función pura sin acceso
+ * al navegador, para poder probarla con listas simuladas.
  */
 import { STORAGE_KEYS } from '../config.js';
 
@@ -16,6 +19,131 @@ export const CAMERA_ERRORS = Object.freeze({
   unsupported: 'Este navegador no permite usar la cámara. Usa "Teclear mi código".',
   unknown: 'No se pudo abrir la cámara. Usa "Teclear mi código".',
 });
+
+/**
+ * Palabras que indican cámara INTEGRADA en el equipo.
+ * Se comparan en minúsculas contra la etiqueta del dispositivo.
+ */
+export const INTEGRATED_HINTS = Object.freeze([
+  'integrated', 'built-in', 'builtin', 'internal', 'interna', 'integrada',
+  'facetime', 'front', 'frontal', 'webcam', 'hd webcam', 'user facing',
+  'intel', 'realtek', 'ir camera', 'cámara hd',
+]);
+
+/**
+ * Palabras que indican cámara VIRTUAL, EXTERNA o de software (que suele ser
+ * una cámara de teléfono usada como webcam, o un capturador).
+ * Se usan para DESCARTAR esos dispositivos en la elección automática.
+ */
+export const EXTERNAL_HINTS = Object.freeze([
+  'obs', 'virtual', 'droidcam', 'iriun', 'epoccam', 'ndi', 'snap camera',
+  'manycam', 'xsplit', 'usb', 'external', 'externa', 'capture', 'capturadora',
+  'elgato', 'cam link', 'stream', 'dummy', 'e2esoft', 'ivcam', 'camo',
+]);
+
+/**
+ * Indica si una etiqueta corresponde a una cámara integrada.
+ * @param {string} label
+ * @returns {boolean}
+ */
+function looksIntegrated(label) {
+  const text = String(label ?? '').toLowerCase();
+  return INTEGRATED_HINTS.some((hint) => text.includes(hint));
+}
+
+/**
+ * Indica si una etiqueta corresponde a una cámara virtual o externa.
+ * @param {string} label
+ * @returns {boolean}
+ */
+function looksExternal(label) {
+  const text = String(label ?? '').toLowerCase();
+  return EXTERNAL_HINTS.some((hint) => text.includes(hint));
+}
+
+/**
+ * Elige la cámara que debe usarse en este dispositivo.
+ *
+ * Orden de decisión:
+ *   1. Si la preferencia guardada existe en la lista, se usa (deviceId exacto).
+ *      Si ya no existe (ids que cambian al borrar datos o al desconectar un USB)
+ *      se ignora sin error y se pasa a la elección automática.
+ *   2. Elección automática:
+ *      · teléfono/tablet → la de facingMode `user` (frontal) si se reconoce;
+ *        si no se puede distinguir, la primera que no sea virtual/externa.
+ *      · PC → una cámara integrada (por etiqueta); si no hay, la primera que
+ *        no sea virtual/externa; si todas lo son, la predeterminada del sistema.
+ *   3. Si no hay ninguna cámara, `deviceId` vacío y el navegador decide.
+ *
+ * @param {Array<{deviceId: string, label?: string, facingMode?: string}>} devices
+ * @param {'phone'|'tablet'|'desktop'} platform
+ * @param {string} savedDeviceId
+ * @returns {{deviceId: string, label: string, source: 'saved'|'auto'|'fallback', reason: string}}
+ */
+export function chooseCamera(devices, platform, savedDeviceId = '') {
+  const list = Array.isArray(devices) ? devices.filter((item) => item && item.deviceId) : [];
+
+  if (list.length === 0) {
+    return { deviceId: '', label: '', source: 'fallback', reason: 'sin-camaras' };
+  }
+
+  // 1) Preferencia guardada, solo si sigue existiendo.
+  if (savedDeviceId) {
+    const saved = list.find((device) => device.deviceId === savedDeviceId);
+    if (saved) {
+      return {
+        deviceId: saved.deviceId,
+        label: saved.label || 'Cámara guardada',
+        source: 'saved',
+        reason: 'preferencia-del-dispositivo',
+      };
+    }
+    // La guardada ya no existe: se ignora sin mostrar error.
+  }
+
+  /** Candidatas que no son virtuales ni externas. */
+  const notExternal = list.filter((device) => !looksExternal(device.label));
+  const isMobile = platform === 'phone' || platform === 'tablet';
+
+  // 2a) Móvil: cámara frontal por etiqueta o por facingMode declarado.
+  if (isMobile) {
+    const front = notExternal.find((device) => device.facingMode === 'user')
+      || notExternal.find((device) => looksIntegrated(device.label));
+    if (front) {
+      return {
+        deviceId: front.deviceId,
+        label: front.label || 'Cámara frontal',
+        source: 'auto',
+        reason: 'frontal',
+      };
+    }
+  } else {
+    // 2b) PC: cámara integrada por etiqueta.
+    const integrated = notExternal.find((device) => looksIntegrated(device.label));
+    if (integrated) {
+      return {
+        deviceId: integrated.deviceId,
+        label: integrated.label || 'Cámara integrada',
+        source: 'auto',
+        reason: 'integrada',
+      };
+    }
+  }
+
+  // 3) Sin pistas claras: la primera que no sea virtual/externa.
+  if (notExternal.length > 0) {
+    return {
+      deviceId: notExternal[0].deviceId,
+      label: notExternal[0].label || 'Cámara',
+      source: 'auto',
+      reason: isMobile ? 'primera-no-externa' : 'primera-no-externa',
+    };
+  }
+
+  // 4) Todas parecen virtuales/externas: se usa la predeterminada del sistema
+  //    (deviceId vacío) para no dejar el kiosco sin cámara.
+  return { deviceId: '', label: '', source: 'fallback', reason: 'solo-virtuales-o-externas' };
+}
 
 /**
  * Traduce el error de getUserMedia a un mensaje claro.
@@ -45,22 +173,119 @@ export function isCameraSupported() {
 
 /**
  * Lista las cámaras disponibles.
- * Los nombres solo aparecen después de conceder el permiso.
- * @returns {Promise<Array<{deviceId: string, label: string}>>}
+ *
+ * Las etiquetas solo existen DESPUÉS de conceder el permiso, así que si aún no
+ * hay etiquetas se pide permiso primero y luego se vuelve a enumerar.
+ * @param {{requestPermission?: boolean}} options
+ * @returns {Promise<Array<{deviceId: string, label: string, facingMode: string}>>}
  */
-export async function listCameras() {
+export async function listCameras({ requestPermission = true } = {}) {
   if (!navigator.mediaDevices?.enumerateDevices) return [];
-  try {
+
+  /** Lee y normaliza la lista de entradas de vídeo. */
+  const read = async () => {
     const devices = await navigator.mediaDevices.enumerateDevices();
     return devices
       .filter((device) => device.kind === 'videoinput')
       .map((device, index) => ({
         deviceId: device.deviceId,
         label: device.label || `Cámara ${index + 1}`,
+        // `facingMode` no está en enumerateDevices; se deduce de la etiqueta.
+        facingMode: /front|frontal|facetime|user/i.test(device.label) ? 'user'
+          : /back|rear|trasera|environment/i.test(device.label) ? 'environment' : '',
       }));
+  };
+
+  try {
+    let cameras = await read();
+    const withoutLabels = cameras.length > 0 && cameras.every((camera) => camera.label.startsWith('Cámara '));
+    if (requestPermission && withoutLabels) {
+      // Pedir permiso desbloquea los nombres reales.
+      await requestCameraPermission();
+      cameras = await read();
+    }
+    return cameras;
   } catch {
     return [];
   }
+}
+
+/**
+ * Pide permiso de cámara (y lo libera enseguida) para poder enumerar
+ * etiquetas reales. No lanza: si el usuario lo niega, se sigue sin etiquetas.
+ */
+export async function requestCameraPermission() {
+  if (!isCameraSupported()) return false;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    stopStream(stream);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Detiene todas las pistas de un stream (siempre se llama al cambiar). */
+export function stopStream(stream) {
+  if (!stream) return;
+  try {
+    stream.getTracks().forEach((track) => track.stop());
+  } catch {
+    // Stream ya cerrado.
+  }
+}
+
+/**
+ * Detecta el tipo de plataforma de forma aproximada.
+ * Se basa en la cadena del navegador y el tamaño de pantalla: es suficiente
+ * para decidir entre "cámara frontal" (móvil) y "cámara integrada" (PC).
+ * @param {{userAgent?: string, screenWidth?: number}} [hints]
+ * @returns {'phone'|'tablet'|'desktop'}
+ */
+export function detectPlatform(hints = {}) {
+  const userAgent = hints.userAgent
+    ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  const width = hints.screenWidth
+    ?? (typeof window !== 'undefined' ? window.screen?.width ?? 1920 : 1920);
+
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(userAgent);
+  // En Windows/macOS de escritorio el UA no trae "Android"; Android sí.
+  const isAndroid = /Android/i.test(userAgent);
+
+  if (!isMobileUa && !isAndroid) return 'desktop';
+  // Tablet: Android sin "Mobile" en el UA, o pantalla ancha.
+  if (isAndroid && !/Mobile/i.test(userAgent)) return 'tablet';
+  return width >= 768 ? 'tablet' : 'phone';
+}
+
+/**
+ * Configuraciones de cámara EN CASCADA.
+ *
+ * El llamador las prueba en orden y se queda con la primera que funcione:
+ *   1. `deviceId` exacto (solo si hay preferencia guardada)
+ *   2. `facingMode` (frontal en móvil, trasera si el usuario la alternó)
+ *   3. `video: true` (lo que decida el navegador)
+ *
+ * @param {{deviceId?: string, facingMode?: string}} preferences
+ * @returns {Array<object>}
+ */
+export function cameraConstraintChain(preferences = {}) {
+  const chain = [];
+  if (preferences.deviceId) chain.push({ deviceId: { exact: preferences.deviceId } });
+  if (preferences.facingMode) chain.push({ facingMode: preferences.facingMode });
+  chain.push({ facingMode: preferences.facingMode || 'user' });
+  chain.push({ video: true });
+  return chain;
+}
+
+/**
+ * Construye los constraints de la cámara respetando el `deviceId` elegido.
+ * Mantenido por compatibilidad: equivale al primer eslabón de la cadena.
+ * @param {string} deviceId
+ */
+export function cameraConstraints(deviceId = '') {
+  if (deviceId) return { deviceId: { exact: deviceId } };
+  return { facingMode: 'user' };
 }
 
 /** Cámara guardada por el usuario en este dispositivo. */
@@ -88,14 +313,4 @@ export function clearSavedCameraId() {
   } catch {
     // Nada que borrar.
   }
-}
-
-/**
- * Construye la configuración de la cámara respetando la elegida.
- * @param {string} deviceId
- */
-export function cameraConstraints(deviceId = '') {
-  if (deviceId) return { deviceId: { exact: deviceId } };
-  // Por defecto la trasera; si no existe, el navegador elige.
-  return { facingMode: 'environment' };
 }

@@ -67,10 +67,20 @@
         <div class="scanner">
           <div class="scanner__frame"><div id="qr-reader" class="scanner__reader"></div></div>
         </div>
-        <label class="camera-picker" id="camera-picker" hidden>
-          <span class="field__label">Cámara</span>
-          <select id="camera-select" class="field__input"></select>
-        </label>
+        <div class="camera-picker-row">
+          <label class="camera-picker" id="camera-picker" hidden>
+            <span class="field__label">Cámara</span>
+            <select id="camera-select" class="field__input" aria-label="Elegir cámara"></select>
+          </label>
+          <button type="button" class="btn btn--ghost btn--sm" data-action="camera-flip"
+                  title="Alternar entre cámara frontal y trasera">
+            Voltear
+          </button>
+          <button type="button" class="btn btn--ghost btn--sm" data-action="camera-auto"
+                  title="Olvidar la cámara elegida y usar la automática">
+            Usar cámara automática
+          </button>
+        </div>
         <div class="kiosk-face__actions">
           <button type="button" class="btn btn--primary btn--big" data-action="open-keypad">
             Teclear mi código
