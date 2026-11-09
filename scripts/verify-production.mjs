@@ -1,14 +1,18 @@
 /**
  * Verificación de SOLO LECTURA del despliegue de producción.
  *
- * Comprueba, sin escribir ningún dato:
- *   1. Que las reglas publicadas en Firestore son EXACTAMENTE las locales.
- *   2. Que las cuentas esperadas existen y tienen el claim correcto.
- *   3. Que los índices declarados en `firestore.indexes.json` existen.
- *   4. Que un cliente sin autenticar NO puede leer la API (prueba negativa).
+ * IMPORTANTE: este script NO hace ninguna petición de datos contra Firestore.
+ * Solo consulta metadatos de administración con el Admin SDK:
+ *   1. Que las reglas publicadas coincidan EXACTAMENTE con `firestore.rules`.
+ *   2. Que las cuentas esperadas existan y tengan el claim correcto.
+ *   3. Que los índices declarados en `firestore.indexes.json` estén desplegados.
+ *
+ * Las pruebas de acceso (lectura anónima denegada, kiosco que puede `get` pero
+ * no `list`, etc.) NO se hacen desde aquí: se hacen con el Simulador de reglas
+ * de la consola de Firebase, siguiendo la lista de docs/DESPLIEGUE.md.
  *
  * Credenciales: `gcloud auth application-default login` (Admin SDK). NUNCA se
- * guardan claves en el repositorio.
+ * guardan claves en el repositorio. Ejecutar solo con autorización explícita.
  *
  * Uso:
  *   node scripts/verify-production.mjs
@@ -107,7 +111,12 @@ async function checkClaims(auth) {
   }
 }
 
-/** Verifica los índices declarados con la API de Admin de Firestore. */
+/**
+ * Índices declarados frente a desplegados.
+ *
+ * Usa la API de administración de Firestore con las credenciales de
+ * application-default: solo devuelve metadatos de índices, nunca documentos.
+ */
 async function checkIndexes() {
   const file = path.join(root, 'firestore.indexes.json');
   if (!fs.existsSync(file)) {
@@ -135,23 +144,11 @@ async function checkIndexes() {
   );
 }
 
-/** Prueba negativa: un cliente sin autenticar debe ser rechazado. */
-async function checkAnonymousDenied() {
-  const url = `https://firestore.googleapis.com/v1/projects/${PROD_PROJECT}/databases/(default)/documents/attendance_logs?pageSize=1`;
-  try {
-    const response = await fetch(url);
-    // Sin token la API debe responder 401/403; un 200 sería un fallo grave.
-    record('Acceso anónimo denegado (solo lectura de la API)', response.status === 401 || response.status === 403,
-      `HTTP ${response.status}`);
-  } catch (error) {
-    record('Acceso anónimo denegado', false, `no se pudo comprobar: ${error.message}`);
-  }
-}
+/** Prueba negativa eliminada: ver docs/DESPLIEGUE.md (Simulador de reglas). */
 
 async function main() {
   console.log(`\nVerificación de producción — ${PROD_PROJECT}\n`);
-
-  await checkAnonymousDenied();
+  console.log('  (solo metadatos de administración; no se leen datos de la app)\n');
 
   let admin = null;
   try {
