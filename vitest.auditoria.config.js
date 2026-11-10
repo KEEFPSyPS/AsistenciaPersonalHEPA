@@ -26,5 +26,9 @@ export default defineConfig({
     hookTimeout: 90000,
     fileParallelism: false,
     reporters: ['default'],
+    // La prueba de respaldo/restauración usa el Admin SDK, no el entorno de
+    // reglas: escribe y borra el contenido del EMULADOR completo.
+    pool: 'forks',
+    poolOptions: { forks: { singleFork: true } },
   },
 });
