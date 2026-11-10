@@ -87,7 +87,9 @@ export default defineConfig({
     // Las pruebas de reglas necesitan el emulador y más tiempo.
     // `npm run test` ejecuta solo las unitarias; `npm run test:rules` las de reglas.
     include: ['tests/**/*.test.js'],
-    exclude: ['tests/rules/**', 'node_modules/**', 'dist/**'],
+    // tests/auditoria y tests/rules se excluyen de la suite normal: se ejecutan
+    // aparte con `npm run audit:rules` (documentadas en docs/AUDITORIA.md).
+    exclude: ['tests/rules/**', 'tests/auditoria/**', 'node_modules/**', 'dist/**'],
     testTimeout: 20000,
     hookTimeout: 60000,
   },
