@@ -23,8 +23,11 @@ problemas y este informe. Nada se ejecutó contra producción: el emulador local
 |---|--:|---|
 | **P0** (bloquea salida en vivo) | 3 | A-002, A-003, A-011 |
 | **P1** (alto) | 12 | A-001, A-004, A-005, A-006, A-007, A-012, A-013, A-014, A-015, A-016, A-017, A-018 |
-| **P2** (medio) | 14 | A-008, A-009, A-020, A-021, A-022, A-023, A-024, A-025, A-026, A-040, A-042, A-043, A-046, A-050 |
-| **P3** (mejora) | 9 | A-010, A-019, A-041, A-044, A-045, A-047, A-048, A-049, A-051 |
+| **P2** (medio) | 14 | A-008, A-009, A-020, A-021, A-022, A-023, A-024, A-025, A-026, A-027, A-028, A-030, A-031, A-040 |
+| **P3** (mejora) | 10 | A-019, A-041, A-042, A-043, A-044, A-045, A-046, A-047, A-050, A-051 |
+
+> **Total: 39 hallazgos con ID asignado.** Los identificadores A-010 y
+> A-029 quedaron sin uso (reservados al redactar el informe).
 
 **Cómo leer «ESTADO»:** *VERIFICADO* = comprobado en el código (con
 `archivo:línea`) o reproducido con una prueba de `tests/auditoria/`.
