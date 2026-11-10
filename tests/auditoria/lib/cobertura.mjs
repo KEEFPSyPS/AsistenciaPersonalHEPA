@@ -34,7 +34,8 @@ export function evaluatedPositions(report) {
   const seen = new Set();
   const walk = (node) => {
     if (!node) return;
-    // `sourcePosition` llega como objeto o como texto de proto JSON.
+    // Extrae line y column de cada `sourcePosition`, que el emulador entrega
+    // como objeto o como texto de proto JSON.
     const position = parsePosition(typeof node === 'string' ? node : node.sourcePosition);
     if (position) seen.add(`${position.line}:${position.column}`);
     (node.children ?? []).forEach(walk);
