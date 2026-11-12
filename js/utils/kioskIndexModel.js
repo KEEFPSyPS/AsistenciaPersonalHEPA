@@ -61,6 +61,43 @@ export function applyIndexChange(people, operation, payload) {
 }
 
 /**
+ * Texto legible de la antigüedad del índice del kiosco.
+ * @param {object|number|null} updatedAt `Timestamp` de Firestore, ms o null
+ * @param {number} [now]
+ * @returns {string}
+ */
+export function describeIndexAge(updatedAt, now = Date.now()) {
+  const ms = toMillis(updatedAt);
+  if (!ms) return 'desconocida';
+  const diffMinutes = Math.max(0, Math.floor((now - ms) / 60000));
+  if (diffMinutes < 1) return 'hace menos de un minuto';
+  if (diffMinutes < 60) return `hace ${diffMinutes} min`;
+  const hours = Math.floor(diffMinutes / 60);
+  if (hours < 48) return `hace ${hours} h`;
+  return `hace ${Math.floor(hours / 24)} días`;
+}
+
+/** Convierte un `Timestamp` de Firestore, un Date o un número a milisegundos. */
+export function toMillis(value) {
+  if (!value) return 0;
+  if (typeof value === 'number') return value;
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value.seconds === 'number') return value.seconds * 1000;
+  return 0;
+}
+
+/**
+ * Estimación de lecturas que costará reconstruir el índice (A-006).
+ * Son las páginas de 400 documentos más la lectura del índice actual.
+ * @param {number} people
+ */
+export function estimateRebuildReads(people) {
+  const count = Number.isFinite(people) ? Math.max(0, people) : 0;
+  return Math.ceil(count / INDEX_REBUILD_BATCH) + 1;
+}
+
+/**
  * Divide una lista en lotes del tamaño indicado.
  *
  * Firestore limita a 500 operaciones por lote; al reconstruir el índice con

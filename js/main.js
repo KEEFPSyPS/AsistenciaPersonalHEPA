@@ -66,6 +66,7 @@ import {
   syncFromAdmin,
 } from './views/admin.js';
 import { initPeople, renderPeople } from './views/personas.js';
+import { rebuildIndexFromPanel, refreshKioskIndexPanel } from './views/adminIndex.js';
 import { initRecords, renderRecords } from './views/registros.js';
 import {
   exportRecordsExcel,
@@ -243,6 +244,15 @@ function applyRoleToUi(session) {
   if (recordsTab) {
     recordsTab.hidden = !admin;
     recordsTab.setAttribute('aria-hidden', String(!admin));
+  }
+  // A-006 (Bloque 2b): el índice del kiosco y su reconstrucción son solo admin.
+  const indexCard = byId('kiosk-index-card');
+  if (indexCard) indexCard.hidden = !admin;
+  const rebuildButton = byId('rebuild-index');
+  if (rebuildButton) {
+    rebuildButton.disabled = !admin;
+    rebuildButton.setAttribute('aria-disabled', String(!admin));
+    rebuildButton.title = admin ? '' : 'Requiere permisos de administrador';
   }
   setText('admin-role', admin ? 'Administrador' : supervisor ? 'Supervisor' : '—');
 }
@@ -433,6 +443,14 @@ function initAdminPanel() {
       case 'sync-now-admin':
         await syncFromAdmin();
         break;
+      case 'rebuild-index':
+        // A-006 (Bloque 2b): reconstrucción del índice del kiosco, solo admin.
+        if (!authApi.isAdmin()) {
+          showToast('Solo un administrador puede reconstruir el índice.', 'error');
+          break;
+        }
+        await rebuildIndexFromPanel();
+        break;
       case 'retry-rejected':
         // A-012: reintento con verificación en el servidor (solo admin).
         if (!authApi.isAdmin()) {
@@ -596,8 +614,13 @@ async function bootstrap() {
     idleLogout.continueSession();
   });
   onViewChange((view) => {
-    if (view === VIEWS.ADMIN) idleLogout.start();
-    else idleLogout.stop();
+    if (view === VIEWS.ADMIN) {
+      idleLogout.start();
+      // A-006 (Bloque 2b): estado del índice al abrir el panel.
+      if (authApi.isAdmin()) void refreshKioskIndexPanel();
+    } else {
+      idleLogout.stop();
+    }
   });
 
   initKiosco({
@@ -631,7 +654,7 @@ async function bootstrap() {
       renderQueue();
     }
     // A-005: el aviso de pestaña duplicada solo pertenece al kiosco.
-    if (view === VIEWS.KIOSCO) renderSingleTabBlock(document.documentElement.dataset.tabRole === 'secondary');
+    if (view === VIEWS.KIOSCO) renderSingleTabBlock(document.documentElement.classList.contains('is-secondary-tab'));
     // La administración carga su SDK solo al abrir la pantalla de acceso.
     if (view === VIEWS.LOGIN || view === VIEWS.ADMIN) {
       void authApi.initAdminSession();
@@ -676,9 +699,6 @@ async function bootstrap() {
 
   /* ------------------------- Una sola pestaña (A-005) ------------------------- */
   void acquirePrimaryTab().then((role) => {
-    // Se anota el rol para diagnóstico (pantalla de soporte) y para las
-    // pruebas de navegador: no lleva ningún dato personal.
-    document.documentElement.dataset.tabRole = role;
     if (role === 'secondary') {
       // La pestaña secundaria enseña el aviso SIEMPRE al arrancar, sin esperar
       // a otros avisos de vista: es lo primero que debe ver el usuario.

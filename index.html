@@ -340,6 +340,29 @@
         <div id="people-container" class="people-grid">
           <p class="list-placeholder">Cargando personal…</p>
         </div>
+
+        <!-- A-006 (Bloque 2b): estado y reconstrucción del índice del kiosco.
+             Solo se muestra a un administrador; el botón está deshabilitado
+             por defecto hasta que la sesión confirme el rol. -->
+        <section class="card queue-card" id="kiosk-index-card" hidden>
+          <div class="list-card__head">
+            <h3 class="list-card__title">Índice del kiosco</h3>
+            <div class="panel__actions">
+              <button type="button" class="btn btn--ghost btn--sm" data-action="rebuild-index"
+                      id="rebuild-index" disabled aria-disabled="true">
+                Reconstruir índice
+              </button>
+            </div>
+          </div>
+          <div class="queue-card__body">
+            <p class="queue-card__summary" id="kiosk-index-status" aria-live="polite">—</p>
+            <p class="field__help">
+              El índice permite a la tablet validar códigos sin conexión. Se mantiene solo
+              al crear o editar personas; recons­trúyelo solo si la tablet muestra códigos
+              desconocidos que sí existen. Queda registrado en la auditoría.
+            </p>
+          </div>
+        </section>
       </div>
 
       <div id="panel-records" class="panel hidden" role="tabpanel" aria-labelledby="tab-records">

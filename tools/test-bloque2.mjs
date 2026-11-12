@@ -78,35 +78,27 @@ try {
   // A-005: segunda pestaña en el mismo contexto (comparte Web Locks).
   const second = await context.newPage();
   await second.goto(base, { waitUntil: 'domcontentloaded' });
+  // El estado se lee de la CLASE del documento (lo que usa la app), no de un
+  // atributo de diagnóstico: la versión de producción no debe llevar ninguno.
   const early = await second.evaluate(() => ({
-    role: document.documentElement.dataset.tabRole ?? '(sin rol)',
+    secondaryClass: document.documentElement.classList.contains('is-secondary-tab'),
     cls: document.documentElement.className,
     bannerHidden: document.getElementById('single-tab-warning')?.hasAttribute('hidden'),
+    diagnosticAttrs: document.documentElement.getAttributeNames()
+      .filter((name) => /^data-(tab|diag|debug)/.test(name)),
   }));
   console.log(`     (segunda pestaña recién cargada: ${JSON.stringify(early)})`);
-  const lockState = await second.evaluate(async () => {
-    // Diagnóstico: ¿cuántas pestañas piden el candado? ¿lo obtienen?
-    const api = await navigator.locks.query();
-    return { held: (api.held ?? []).map((lock) => lock.name), pending: (api.pending ?? []).map((lock) => lock.name) };
-  });
-  console.log(`     (Web Locks al abrir la segunda pestaña: ${JSON.stringify(lockState)})`);
-  const firstLockState = await page.evaluate(async () => {
-    const api = await navigator.locks.query();
-    return { held: (api.held ?? []).map((lock) => lock.name) };
-  });
-  console.log(`     (Web Locks en la primera pestaña: ${JSON.stringify(firstLockState)})`);
-  await second.waitForFunction(
-    () => !document.getElementById('single-tab-warning')?.hasAttribute('hidden'),
-    undefined,
-    { timeout: 8000 },
-  ).catch(() => {});
+  check(
+    'La segunda pestaña se marca con una clase, sin atributos de diagnóstico',
+    early.secondaryClass && early.diagnosticAttrs.length === 0,
+    `atributos: ${early.diagnosticAttrs.join(', ') || 'ninguno'}`,
+  );
   const secondWarning = await second.evaluate(() => {
     const view = document.getElementById('view-kiosco');
     const banner = document.getElementById('single-tab-warning');
     return {
       banner: Boolean(banner) && !banner.hasAttribute('hidden'),
       blockedClass: Boolean(view?.classList.contains('is-secondary-tab')),
-      role: document.documentElement.dataset.tabRole ?? '',
       text: banner?.textContent?.trim().slice(0, 60),
     };
   });
@@ -118,25 +110,7 @@ try {
   );
   const secondGridDisabled = await second.locator('[data-check]').first().isDisabled().catch(() => true);
   check('La segunda pestaña no permite registrar (A-005)', secondGridDisabled);
-  const secondShot = {};
-  for (const name of ['single-tab-warning']) {
-    secondShot[name] = await second.evaluate((id) => {
-      const element = document.getElementById(id);
-      if (!element) return null;
-      const style = getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      return {
-        cls: element.className,
-        display: style.display,
-        hiddenAttr: element.hasAttribute('hidden'),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      };
-    }, name);
-  }
-  console.log(`     (diagnóstico aviso: ${JSON.stringify(secondShot)})`);
   await second.close();
-
   // A-016: el aviso se puede pintar con un desfase grande y se oculta al limpiar.
   const clockShown = await page.evaluate(() => {
     const banner = document.getElementById('clock-warning');
@@ -168,6 +142,29 @@ try {
 
   const queue = await page.locator('#queue-list').count();
   check('La cola de pendientes/rechazados existe (A-012)', queue === 1);
+
+  // Bloque 2b: el índice del kiosco y su botón existen en el panel, pero están
+  // ocultos y deshabilitados mientras no haya sesión de administrador.
+  const indexPanel = await page.evaluate(() => {
+    const card = document.getElementById('kiosk-index-card');
+    const button = document.getElementById('rebuild-index');
+    return {
+      card: Boolean(card),
+      hidden: card ? card.hasAttribute('hidden') : null,
+      button: Boolean(button),
+      disabled: button ? button.disabled : null,
+    };
+  });
+  check(
+    'El índice del kiosco está oculto y el botón deshabilitado sin sesión (A-006)',
+    indexPanel.card && indexPanel.hidden && indexPanel.button && indexPanel.disabled,
+    JSON.stringify(indexPanel),
+  );
+
+  // Bloque 2b: la versión publicada no lleva atributos de diagnóstico.
+  const diagnostics = await page.evaluate(() => document.documentElement.getAttributeNames()
+    .filter((name) => /^data-(tab|diag|debug)/.test(name)));
+  check('Sin atributos de diagnóstico en el documento (Bloque 2b)', diagnostics.length === 0, diagnostics.join(', '));
 
   const fatal = consoleErrors.filter((text) => !/firestore|auth|emulator|network|ERR_|Content Security Policy|127\.0\.0\.1:8080|cleardot/i.test(text));
   check('Sin errores graves de JavaScript', fatal.length === 0, fatal.join(' | ').slice(0, 200));

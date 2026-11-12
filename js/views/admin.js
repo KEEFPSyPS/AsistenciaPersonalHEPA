@@ -27,6 +27,12 @@ export function switchAdminTab(tabId, { onPermitsTabChange } = {}) {
   // A-024: las suscripciones de permisos se abren al entrar en «Registros» y
   // se cancelan al salir. Se avisa al llamador (main.js) para que las gestione.
   onPermitsTabChange?.(tabId === 'records');
+
+  // A-006 (Bloque 2b): el estado del índice del kiosco solo interesa cuando se
+  // está gestionando el personal.
+  if (tabId === 'people' && typeof document !== 'undefined') {
+    void import('./adminIndex.js').then((module) => module.renderKioskIndexPanel()).catch(() => {});
+  }
 }
 
 /** Oculta o muestra un elemento con el atributo `hidden` y la clase `hidden`. */

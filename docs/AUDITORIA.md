@@ -476,7 +476,7 @@ explícito. **Esfuerzo:** 0,5 d.
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
 | A-005 | P1 | Dos pestañas en la tablet: no se detecta; comparten `localStorage` e IndexedDB. **Corregido**: Web Locks (`ifAvailable`) — la segunda pestaña muestra un aviso claro y no permite registrar. | **corregido** (Bloque 2) |
-| A-006 | P1 | Dos administradores editando personas: el índice (`settings/kiosk_index`) se pierde («última escritura gana») y no hay «Reconstruir índice». **Corregido**: el índice se escribe en una transacción que RELEE antes de escribir. El botón «Reconstruir índice» queda para el Bloque 6 (el módulo `js/admin/kioskIndexAdmin.js` ya lo implementa en lotes de 400). | **corregido** parcial (Bloque 2) |
+| A-006 | P1 | Dos administradores editando personas: el índice (`settings/kiosk_index`) se pierde («última escritura gana») y no hay «Reconstruir índice». **Corregido**: el índice se escribe en una transacción que RELEE antes de escribir y el panel tiene «Reconstruir índice» (solo admin, con confirmación, resultado y registro en `audit_log`; lotes de 400). | **corregido** (Bloques 2 y 2b) |
 | A-007 | P1 | Cambiar el código de una persona crea un duplicado lógico y no migra subcolecciones. **Corregido (opción a)**: el código queda bloqueado al editar y la interfaz explica que se crea otra persona y se desactiva la anterior. | **corregido** (Bloque 2) |
 | A-012 | P1 | Rechazos sin verificación y sin reintento (área 1). **Corregido** en el área 1. | **corregido** (Bloque 2) |
 | A-015 | P2 | Sin manejador global de errores (`unhandledrejection`/`error`). **Corregido**: manejador global con mensaje genérico en español, sin datos personales. | **corregido** (Bloque 2) |

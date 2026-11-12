@@ -254,6 +254,21 @@ Un commit, `Bloque 2 (uso diario): sesión, reloj, pestaña única, reintento y 
 
 ---
 
+## Bloque 2b — «Reconstruir índice» y limpieza de diagnóstico
+
+| Qué | Detalle |
+|---|---|
+| **Diagnóstico fuera** | Se quitó el atributo `data-tab-role` que se añadió para probar A-005. La app ahora usa la **clase** `is-secondary-tab` del documento. Comprobado en `dist/`: `Select-String dist/assets/*.js -Pattern 'tabRole'` → **0**. |
+| **Botón «Reconstruir índice»** | Tarjeta «Índice del kiosco» en la pestaña **Personas**, **solo admin** (`hidden` + `disabled` por defecto y por rol). Botón visible al entrar en la pestaña. |
+| **Confirmación** | Diálogo con el número de personas y las lecturas/escrituras estimadas (1 lectura por página de 400 + 1). |
+| **Resultado** | Progreso «Reconstruyendo: N de M personas…», aviso final `Índice reconstruido: X personas en Y lote(s)` y relectura del estado. |
+| **Auditoría** | `writeAudit({ action: 'settings.kiosk_index.rebuild', targetPath: 'settings/kiosk_index', changedFields: ['people','updatedAt'] })`: solo nombres de campos, **sin datos personales**. |
+| **Estado** | «Última actualización: hace 5 min · 200 personas en el índice» (función pura `describeIndexAge`, con pruebas). |
+| **Pruebas** | `tests/bloque2b-indice.test.js` (4), y en `npm run test:browser`: tarjeta oculta y botón deshabilitado sin sesión, y **cero atributos de diagnóstico** en el documento. |
+| **Verificación** | `npm test` 163/163 · `test:rules` 91/91 · `test:scripts` 28/28 · `test:browser` **15/15** · `npm run build` 18 chunks · `integrity:check` intacto. |
+
+---
+
 ## Hallazgo de consola — las reglas estrictas YA están en producción
 
 **Dato aportado por el responsable** (nadie de este entorno consultó la consola):
@@ -354,6 +369,79 @@ Interpretación esperada según H1.1:
   `README.md` con el estado real, la reversión solo hacia versiones estrictas, la
   nueva ventana, la política de índices y el resultado esperado de `verify:prod`;
   añade `npm run rules:compare`.
+
+---
+
+## Hipótesis H2 — por qué en producción solo hay 4 índices (y no 7)
+
+**Aportado por ti y ahora con evidencia en el código de la CLI instalada.**
+Se documenta como **HIPÓTESIS** hasta que la confirmes en la consola.
+
+### H2.1 Qué dice la documentación y el código
+
+Firestore crea **automáticamente** un índice de un solo campo para cada campo
+de cada colección, en los dos sentidos. Un índice «de un solo campo» nunca es un
+índice compuesto: no aparece en `firestore.indexes.json → indexes`, y si se
+quiere **cambiar** su comportamiento (por ejemplo desactivar la indexación de un
+campo) se declara en `fieldOverrides`.
+
+La CLI instalada (`firebase-tools@15.35.0`) implementa exactamente esa
+separación en `node_modules/firebase-tools/lib/firestore/api.js`:
+
+| Línea | Qué hace |
+|---|---|
+| `deploy()` → `listIndexes()` | Lee **solo** índices de la colección de índices: `GET /projects/{p}/databases/(default)/collectionGroups/-/indexes` |
+| `deploy()` → `listFieldOverrides()` | Lee **por separado** lo que llama *field overrides*: `GET …/fields?filter=indexConfig.usesAncestorConfig=false OR ttlConfig:*`, y luego descarta los `__default__` |
+| `indexMatchesSpec(index, spec)` | Un índice **coincide** si colección + `queryScope` + **número de campos** + campo a campo (ruta y orden) son iguales |
+| `processIndex(spec)` | Al comparar añade el sufijo `__name__` al spec → el servidor siempre guarda los índices con `__name__` al final |
+| `validateIndex()` | Un índice del archivo es válido con **un** campo (`fields` con `fieldPath` + `order`) |
+
+### H2.2 Consecuencia sobre los tres índices «que desaparecieron»
+
+Los tres eran de **un solo campo**:
+
+| Índice del commit `d4e6ebb` | Campos | ¿Compuesto? |
+|---|---|---|
+| `permisos` — `fecha` DESC | 1 | No |
+| `incapacidades` — `inicio` DESC | 1 | No |
+| `audit_log` — `ts` DESC | 1 | No |
+
+Por eso:
+
+1. **No había nada que crear**: Firestore ya tiene el índice de un campo para
+   `fecha`, `inicio` y `ts`. La CLI, al desplegar, no los ve como índices que
+   tenga que añadir.
+2. **Tampoco tenían que «desaparecer»**: al volcarlos, `firebase init firestore`
+   usa `makeIndexSpec()`, que solo devuelve lo que lista la API de **índices**
+   más los *field overrides* reales (`fields` con `indexConfig` distinto del de
+   por defecto). Un campo con el índice automático **no** genera *field
+   override*, así que no sale en el archivo.
+3. Los **4** que sí son compuestos (`dayKey+clientTs`, `personId+clientTs`,
+   `origin+clientTs`, `deviceId+clientTs`) son los únicos que podían existir como
+   tal. **Que haya exactamente 4 encaja** con que en su momento se desplegaran los
+   7 declarados y el servidor solo «aceptara» los 4 compuestos.
+
+### H2.3 Lo que esto implica para la decisión de índices
+
+- El `4` **no** es un archivo incompleto: es exactamente el conjunto de índices
+  **compuestos** que se declaró el 8-nov.
+- Los tres de un solo campo **no se pierden** al no estar en el archivo: sus
+  índices automáticos siguen en Firestore.
+- `firestore.indexes.json = { "indexes": [], "fieldOverrides": [] }` significa
+  «no declarar compuestos ni tocar field overrides»; **no** borra los índices
+  automáticos de un campo.
+- **Lo que sigue sin estar demostrado (lo confirmas tú en la consola):** que
+  hoy haya exactamente esos 4 compuestos y ningún *field override* manual. Si en
+  la consola aparece algún *field override*, **no** hay que tocarlo: el archivo
+  vacío haría que la CLI preguntara por borrarlos (y la respuesta es **NO**).
+
+### H2.4 Cómo cerrar la hipótesis (solo lectura)
+
+1. **Firebase Console → Firestore → pestaña «Índices»**: deben verse 4
+   compuestos (y los de un campo bajo «Índices de un campo» si la vista los
+   separa).
+2. `npm run verify:prod` (cuando lo autorices) muestra el número que devuelve la
+   API de administración y lo compara con el archivo.
 
 ---
 
