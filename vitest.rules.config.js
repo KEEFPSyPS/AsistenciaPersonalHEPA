@@ -9,7 +9,7 @@ import { defineConfig } from 'vitest/config';
  */
 export default defineConfig({
   test: {
-    include: ['tests/rules/**/*.test.js'],
+    include: ['tests/rules/**/*.test.js', 'tests/bloque5-reglas.test.js'],
     exclude: ['node_modules/**', 'dist/**'],
     // El emulador tarda en arrancar y cada prueba hace varias peticiones.
     testTimeout: 30000,

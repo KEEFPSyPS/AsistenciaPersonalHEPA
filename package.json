@@ -36,7 +36,8 @@
     "audit:coverage": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.auditoria.config.js tests/auditoria tests/rules\" && node tests/auditoria/lib/cobertura.mjs --project demo-hepa --out docs/auditoria-cobertura.md",
     "backup:audit": "node tests/auditoria/lib/respaldo-emulador.mjs",
     "restore": "node scripts/restore-import.mjs",
-    "rules:compare": "node scripts/compare-published-rules.mjs"
+    "rules:compare": "node scripts/compare-published-rules.mjs",
+    "rules:diff": "node scripts/rules-diff-bloque5.mjs"
   },
   "dependencies": {
     "firebase": "^11.9.0",

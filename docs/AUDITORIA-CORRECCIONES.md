@@ -613,7 +613,80 @@ Tres avisos, en este orden:
 
 ---
 
-## Bloque 5 — Reglas: DIFF PROPUESTO (sin aplicar)
+## Bloque 5 — Reglas: DIFF PROPUESTO (**sin aplicar**, entregado íntegro)
+
+**`firestore.rules` e `integrity.manifest.json` siguen SIN tocar.**
+
+### Qué se entrega
+
+| Archivo | Contenido |
+|---|---|
+| **`docs/BLOQUE5-diff-firestore.rules.md`** | El diff completo (formato `git diff`), la justificación de cada hallazgo, la tabla de por qué `\p{L}` y comillas dobles, el archivo propuesto completo, la lista de las 17 pruebas y **qué reglas siguen sin cobertura** |
+| **`docs/BLOQUE5-propuesto-firestore.rules`** | El `firestore.rules` propuesto entero, listo para leer |
+| **`tests/bloque5-reglas.test.js`** | Las 18 pruebas (17 pedidas + 1 de forma del diff) que corren contra una copia temporal con el diff |
+| `npm run rules:diff` | Regenera los dos documentos anteriores desde `buildProposedRules` |
+| `tools/probe-rules-syntax.mjs` | Sonda que comprobó en el emulador qué sintaxis acepta RE2 |
+
+### Cambios (5 bloques del diff)
+
+| Hallazgo | Cambio |
+|---|---|
+| **A-020** | `isNameLike` / `isRoleLike`: primer carácter **letra** (`\p{L}`), después letras con acentos y marcas combinantes (`\p{M}`), números, espacio, punto, coma, **apóstrofe recto y tipográfico** y guion; el cargo admite `/`, `&` y paréntesis. Sin saltos de línea ni `<>`. Se aplican en `employees` (create y update) y en `attendance_logs.personName/personRole`. |
+| **A-021** | `employees.create` exige `createdAt == request.time`. |
+| **A-007** | `create` y `update` separados; el update exige `code == code` (no se puede cambiar el identificador). |
+| **A-001** | `employees`: `allow get: if isStaff();` — el kiosco deja de leer fichas. |
+| **A-023** | `settings/kiosk_index`: `hasAll(['updatedAt','people'])` y `updatedAt == request.time`. Sin `.all()`: solo tamaño y claves. |
+| **A-022** | **Sin cambio**: `dayKey` no se compara con `clientTs`; lo verifica la prueba 17. |
+
+### Sintaxis: probado en el emulador, no supuesto
+
+`tools/probe-rules-syntax.mjs` cargó reglas de prueba en el emulador:
+
+| Expresión | Resultado |
+|---|---|
+| Clase literal con acentos `[A-Za-zÁÉÍÓÚÜÑ…]` | **Falla** (Ñandú y María rechazados) |
+| `[\u00C0-\u017F]` | **Falla** (RE2 lee `\u` como `u`) |
+| `"\p{L}[\p{L}\p{M}0-9 .,'’\-]{1,}"` en **comillas dobles** | **14/14**: `O'Brien`, `O’Brien`, `Ñandú`, `María José`, `Ana R.`, marca combinante; rechaza `  `, `A`, salto de línea, `<script>` y `123` |
+
+Conclusión: **comillas dobles + `\p{L}`/`\p{M}`**, sin escape de la comilla recta
+(no fue necesario), y la comilla tipográfica `’` incluida literalmente.
+
+### Pruebas
+
+```bash
+npx firebase emulators:exec --only firestore --project demo-hepa \
+  "npx vitest run tests/bloque5-reglas.test.js --config vitest.rules.config.js"
+```
+
+- **Con emulador: 18/18 en verde.**
+- **Sin emulador:** `npm test` → 179 pasan y las 16 de reglas se **omiten**
+  (`describe.skip` decidido con una sonda `net` al 8080).
+
+Nombres de las 17 (tal como se entregaron): name de solo espacios · name de 1
+letra · apóstrofe recto y tipográfico · nombres reales con Ñ, acentos y marcas ·
+`<`/`>` en name y role · salto de línea en el cargo · cargo con `/`, `&` y
+paréntesis · `createdAt` falso · `createdAt` con `serverTimestamp()` · cambiar
+`code` en update · `personName` de solo espacios · índice de más de 5000 ·
+`updatedAt` falso · kiosco **no** `get employees` · kiosco **sí** `get
+settings/kiosk_index` · admin y supervisor leen · `dayKey` no se compara con
+`clientTs`.
+
+### Reglas que siguen SIN cobertura (documentado en el .md)
+
+- Cargo vacío `''` (la regla lo permitiría; la interfaz lo exige).
+- `photoUrl` con URL malformada (solo se valida longitud).
+- Marca combinante aislada tras espacio (caso rebuscado).
+- Fuera de este diff: límites de `clientTs`, correcciones, auditoría, permisos e
+  incapacidades (cubiertas en `tests/rules/`).
+
+### Al aprobarlo
+
+1. Copiar `docs/BLOQUE5-propuesto-firestore.rules` a `firestore.rules`.
+2. `npm run test:rules` y `npm run audit:rules` en verde (habrá que invertir las
+   pruebas de auditoría marcadas «demuestra fallo conocido»).
+3. `npm run integrity:update` y commit aparte con `firestore.rules` e
+   `integrity.manifest.json`.
+4. **Nada se despliega** hasta la ventana y con tu autorización.
 
 **`firestore.rules` e `integrity.manifest.json` NO se han tocado.** Este apartado
 es el diff completo y las pruebas que lo acompañarán; se aplicará solo tras tu

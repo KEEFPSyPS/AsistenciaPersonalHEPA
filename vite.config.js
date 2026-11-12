@@ -87,10 +87,16 @@ export default defineConfig({
     // Las pruebas de reglas necesitan el emulador y más tiempo.
     // `npm run test` ejecuta solo las unitarias; `npm run test:rules` las de reglas.
     include: ['tests/**/*.test.js'],
-    // tests/rules y tests/auditoria se excluyen de la suite normal. La excepción
-    // es el guard de despliegue (barreras: `.firebaserc` sin `default`, `--force`
-    // prohibido): vive en `tests/guard-deploy.test.js` para correr en `npm test`.
-    exclude: ['tests/rules/**', 'tests/auditoria/**', 'node_modules/**', 'dist/**'],
+    // tests/rules y tests/auditoria se excluyen. `bloque5-reglas.test.js` vive en
+    // tests/ pero SOLO se ejecuta con el emulador (npm run test:rules), porque
+    // carga el diff propuesto de reglas en el emulador.
+    exclude: [
+      'tests/rules/**',
+      'tests/auditoria/**',
+      'tests/bloque5-reglas.test.js',
+      'node_modules/**',
+      'dist/**',
+    ],
     testTimeout: 20000,
     hookTimeout: 60000,
   },
