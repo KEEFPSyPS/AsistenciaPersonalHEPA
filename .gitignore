@@ -15,6 +15,8 @@ respaldos/
 respaldos-test/
 # Respaldos y datos temporales de la auditoría (uso local, nunca al repositorio)
 respaldos-auditoria/
+# Respaldos que generan las pruebas de scripts y la limpieza de incidentes
+respaldos-borrados/
 
 # Credenciales locales de administración (NUNCA al repositorio)
 scripts/accounts.local.json
