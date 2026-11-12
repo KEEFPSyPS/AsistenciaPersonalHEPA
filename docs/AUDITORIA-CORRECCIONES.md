@@ -352,4 +352,306 @@ Interpretación esperada según H1.1:
 - `Publicacion del 8-nov: documentacion y barreras`: reescribe
   `docs/DESPLIEGUE.md`, `docs/SEGURIDAD.md`, `rules-backup/README.md` y
   `README.md` con el estado real, la reversión solo hacia versiones estrictas, la
-  nueva ventana, la política de índices y el resultado esperado de `verify:prod`.
+  nueva ventana, la política de índices y el resultado esperado de `verify:prod`;
+  añade `npm run rules:compare`.
+
+---
+
+## Bloque 4 — Reportes por rango de fechas (A-025): PROPUESTA, sin implementar
+
+**Esperando tu OK.** Nada de esto está en el código todavía.
+
+### B4.1 Situación actual
+
+`js/repository.js` (`subscribeLogs`) escucha **toda** la colección:
+
+```js
+query(collection(db, ...logsPath()), orderBy('clientTs', 'desc'), limit(MAX_ROWS /* 1000 */))
+```
+
+…y el panel filtra **en memoria** (`js/views/admin.js` → `applyFilters`). Con más
+de 1000 registros, los últimos días **no se pueden ver ni exportar**: no hay
+forma de pedir «solo este mes».
+
+### B4.2 Propuesta de consulta (filtrar en Firestore)
+
+**Paso 1 — calcular el rango en marcas de tiempo, no en texto.**
+
+`dayKey` es un texto `AAAA-MM-DD`; usar `where('dayKey','>=',desde)` funciona,
+pero ordena por día y deja fuera el matiz de zona horaria que ya está resuelto
+en `clientTs`. Se propone:
+
+1. La interfaz da dos fechas (`filter-date-start` / `filter-date-end`, ya
+   existen).
+2. `dayKeyRange(dayKey)` (ya existe en `js/utils/format.js`) devuelve
+   `{ start, end }` (marcas de tiempo del inicio y del final del día **en la zona
+   horaria de la app**). El rango completo es `start` del primer día y `end` del
+   último.
+3. La consulta pasa a:
+
+```js
+query(
+  collection(db, ...logsPath()),
+  where('clientTs', '>=', startMs),
+  where('clientTs', '<=', endMs),
+  orderBy('clientTs', 'desc'),
+  limit(MAX_RANGE_ROWS),      // 5000 por defecto
+)
+```
+
+**Paso 2 — paginación explícita** para el caso «rango muy grande»:
+
+```js
+query(..., startAfter(lastVisibleClientTsDocument), limit(PAGE_SIZE /* 1000 */))
+```
+
+El botón «Ver más» añade la página siguiente. Cada página es una lectura y se
+puede cancelar.
+
+**Paso 3 — el panel sigue filtrando en memoria** por texto, acción y origen
+sobre lo recibido: así el comportamiento visible no cambia y el coste baja.
+
+### B4.3 Consultas nuevas e índices que exigen
+
+| Consulta nueva | Índice necesario |
+|---|---|
+| `where('clientTs','>=',a) where('clientTs','<=',b) orderBy('clientTs','desc')` | **Ninguno**: es el índice automático de un solo campo (`clientTs`) |
+
+Solo ese. **No** se añade `dayKey + clientTs`, `personId + clientTs`,
+`origin + clientTs` ni `deviceId + clientTs`: ninguna consulta los usa, y ya
+vimos qué pasa cuando se declaran índices «por si acaso» (se despliegan y luego
+la CLI se ofrece a borrarlos).
+
+Si más adelante se filtra **también** por persona o por origen **en la
+consulta** (no en memoria), entonces sí hará falta:
+
+| Consulta | Índice compuesto |
+|---|---|
+| `where('personId','==',código) where('clientTs','>=',a) orderBy('clientTs','desc')` | `personId ASC, clientTs DESC` |
+| `where('origin','==',o) where('clientTs','>=',a) orderBy('clientTs','desc')` | `origin ASC, clientTs DESC` |
+
+…y solo se declararían **en ese momento**, subiendo `EXPECTED_INDEXES` en el
+mismo commit (hoy es `0`).
+
+### B4.4 Aviso cuando el reporte supere el límite
+
+Tres avisos, en este orden:
+
+1. **Al llegar al límite de la consulta** (`MAX_RANGE_ROWS`): banner en el panel
+   «Se muestran los 5000 registros más recientes del rango; acota las fechas o
+   usa "Ver más"». La exportación **se desactiva** mientras el resultado esté
+   truncado (lo exportado sería incompleto).
+2. **Al exportar**: si el resultado viene de varias páginas, el PDF/CSV lleva en
+   la cabecera «Rango: AAAA-MM-DD a AAAA-MM-DD · N registros · completo: sí/no».
+3. **Si el rango supera 90 días**: se pide confirmación con el número estimado
+   de lecturas antes de ejecutar (control de coste), igual que se hace con otras
+   acciones destructivas.
+
+### B4.5 Qué NO cambia
+
+- `firestore.rules` (la consulta usa `list`, que admin y supervisor ya tienen).
+- El formato de las exportaciones.
+- El filtro de texto/acción/origen en memoria.
+
+### B4.6 Esfuerzo y pruebas previstas
+
+- `js/repository.js`: `subscribeLogsRange(range, onData, onError, { pageSize })`
+  + `loadMoreLogs()`.
+- `js/views/admin.js`: usar el rango al pulsar «Aplicar», banner de truncado y
+  «Ver más».
+- Pruebas: rango vacío, rango de un día, rango partido en páginas
+  (límite alcanzado → aviso), exportación desactivada si está truncado, y una
+  prueba de reglas que confirme que el kiosco **no** puede hacer esa `list`.
+- **Esfuerzo:** 1,5–2 días.
+
+---
+
+## Bloque 5 — Reglas: DIFF PROPUESTO (sin aplicar)
+
+**`firestore.rules` e `integrity.manifest.json` NO se han tocado.** Este apartado
+es el diff completo y las pruebas que lo acompañarán; se aplicará solo tras tu
+aprobación, en su propio commit, con `npm run integrity:update`.
+
+### B5.0 Lo que ya sabemos antes de escribirlo (medido en este equipo)
+
+1. **RE2 no entiende las clases literales con acentos.** Comprobado con el motor
+   que usa el emulador: `[A-Za-zÁÉÍÓÚÜÑáéíóúüñ…]` **no** coincide con «Ñandú» ni
+   con «María». Tampoco `\u00C0-\u017F` (RE2 interpreta `\u` como `u`).
+   **Sí funciona `\p{L}`** (letras Unicode): coincide con «Ñandú», «María» y
+   rechaza emoji. Con `\p{L}`, «你好» también pasa (son letras): es aceptable
+   para nombres en un sistema en español y **no** abre inyección.
+2. **`people.all(...)` no existe**: no hay bucles ni lambdas. A-023 se limita al
+   tamaño de la lista y a las claves del documento.
+3. **SUPUESTO (a confirmar con la prueba en el emulador):** dentro de una cadena
+   `'...'` de las reglas, la comilla simple se escapa con `\'`. Hasta que la
+   prueba no pase en el emulador, no se da por bueno.
+
+### B5.1 Función de validación de texto (A-020)
+
+```diff
+@@ Utilidades
++    /**
++     * Alfabeto aprobado para nombres y cargos: letras (incluidas acentuadas y
++     * ñ/ü) mediante \p{L}, números, espacio, punto, coma, apóstrofe y guion.
++     * El cargo admite además «/», «&» y paréntesis.
++     * El PRIMER carácter debe ser una LETRA (rechaza nombres de solo espacios,
++     * que es el defecto que tenía el patrón de la auditoría).
++     * Sin saltos de línea ni «<» ni «>».
++     */
++    function isNameLike(value, maxSize) {
++      return value is string
++        && value.size() >= 2
++        && value.size() <= maxSize
++        && value.matches('^\\p{L}[\\p{L}0-9 .,\\'\\-]{1,}')
++        && !value.matches('[\\n\\r<>]');
++    }
++
++    function isRoleLike(value, maxSize) {
++      return value is string
++        && value.size() <= maxSize
++        && value.matches('^\\p{L}[\\p{L}0-9 .,\\'\\-\\/&()]{0,}')
++        && !value.matches('[\\n\\r<>]');
++    }
+```
+
+> **Cómo se escribirá de verdad en el archivo** (sin doble escape): la clase
+> queda como `^\p{L}[\p{L}0-9 .,'\-]{1,}` **con la comilla escapada** según lo
+> que confirme el emulador. Si `\'` no funcionara dentro de la clase, la
+> alternativa es sacar la comilla con un grupo:
+> `^(\p{L}|')[\p{L}0-9 .,'\-]{1,}`. La prueba B5.6 nº 3 decide.
+
+| Valor | ¿Pasa? | Motivo |
+|---|---|---|
+| `Ana Lucía Ramírez` | Sí | Letras y espacio |
+| `José O'Neill` | Sí | Apóstrofe (si la prueba del escape da OK) |
+| `Ñandú Pérez-Álvarez` | Sí | Ñ, acentos y guion |
+| `  ` (solo espacios) | **No** | El primer carácter no es letra |
+| `` (vacío) / `A` | No | Mínimo 2 |
+| `Ana\nLucía` | No | Salto de línea |
+| `<script>alert(1)</script>` | No | `<` y `>` |
+| `123` | **No** | El primer carácter no es letra |
+
+### B5.2 `employees` (nombre, cargo y `createdAt`)
+
+```diff
+@@ match /employees/{personId}  ->  create
+         && request.resource.data.code == personId
+-        && isText(request.resource.data.name, 80)
+-        && request.resource.data.name.size() >= 2
+-        && isText(request.resource.data.role, 60);
++        && isNameLike(request.resource.data.name, 80)        // A-020
++        && isRoleLike(request.resource.data.role, 60)        // A-020
++        && request.resource.data.createdAt == request.time;  // A-021
+```
+
+```diff
+@@ match /employees/{personId}  ->  update
++        // El código NO puede cambiar (A-007): es el id del documento.
++        && request.resource.data.code == personId
++        && isNameLike(request.resource.data.name, 80)
++        && isRoleLike(request.resource.data.role, 60);
+```
+
+### B5.3 `attendance_logs` (nombre y cargo del registro)
+
+```diff
+-        && isText(request.resource.data.personName, 80)
+-        && isText(request.resource.data.personRole, 60)
++        && isNameLike(request.resource.data.personName, 80)
++        && isRoleLike(request.resource.data.personRole, 60)
+```
+
+> `personName` es el **nombre corto** («Ana R.»), que empieza por letra, así que
+> `isNameLike` (mínimo 2) lo acepta.
+
+### B5.4 `settings/kiosk_index` (A-023, sin `.all`)
+
+```diff
+       allow create, update: if isAdmin()
+         && docId == 'kiosk_index'
+         && request.resource.data.keys().hasOnly(['updatedAt', 'people'])
++        && request.resource.data.keys().hasAll(['updatedAt', 'people'])
+         && request.resource.data.people is list
+-        && request.resource.data.people.size() <= 5000;
++        && request.resource.data.people.size() <= 5000
++        && request.resource.data.updatedAt == request.time;
+```
+
+**Lo que NO se puede hacer** (por eso no está): validar la forma de **cada**
+elemento de la lista. Las reglas no recorren listas. Queda garantizado que el
+documento solo tiene `updatedAt` y `people`, que la lista tiene como mucho 5000
+elementos y que el sello es del servidor.
+
+### B5.5 A-001: el kiosco pierde el `get` de `employees`
+
+Hoy el kiosco valida el código con **una lectura de `employees/{code}`**, y con
+la cuenta del dispositivo se puede enumerar el personal. El diff:
+
+```diff
+@@ match /employees/{personId}
+-      allow get: if isStaff() || isKiosk();
++      // A-001: el kiosco ya NO lee fichas; valida solo con settings/kiosk_index.
++      allow get: if isStaff();
+```
+
+Y en la app (mismo commit):
+
+- `js/asistencia.js` → `validarCodigo()`: busca **siempre** en el índice local
+  (`settings/kiosk_index`, que el kiosco sí puede leer) y **no** llama a
+  `getPersonByCode()`.
+- `js/main.js` → `refreshKioskIndex()`: al **arrancar**, al **reconectar** y
+  **cuando aparece un código desconocido con red** (un alta reciente se reconoce
+  sin reiniciar la tablet).
+- `js/repository.js` → `getPersonByCode()` queda **solo para el panel**.
+
+**Qué sigue siendo visible para una cuenta de kiosco** (se documentará en
+SEGURIDAD §2 al aplicar):
+
+| Dato | ¿Visible? | Comentario |
+|---|---|---|
+| Lista de personas (`list`) | **No** | Ya estaba denegado |
+| Ficha completa (`employees/{código}`) | **No** (con A-001) | Deja de poderse enumerar |
+| `settings/kiosk_index` | **Sí** (`get`) | Solo `code`, nombre **corto** y `active`: lo mínimo para validar sin conexión |
+| Permisos / incapacidades | No | — |
+| Asistencias por id | Sí (`get`) | Necesario para la reconciliación; ids UUID |
+| Escribir asistencias | Sí (`create`) | Es su función |
+
+Riesgo residual tras A-001: el índice sigue entregando **códigos** al kiosco.
+Se mitiga en el Bloque 6 (vista de anomalías + `incident-cleanup`).
+
+### B5.6 Pruebas que se añadirán (fallan antes, pasan después)
+
+| # | Prueba | Antes (hoy) | Después |
+|---|---|---|---|
+| 1 | `employees` rechaza `name` de solo espacios | **Acepta** | Rechaza |
+| 2 | `employees` rechaza `name` de 1 letra | Acepta | Rechaza |
+| 3 | `employees` acepta `José O'Neill` (**prueba del escape de la comilla**) | Acepta | Acepta (si el escape no funciona, **falla aquí** y se cambia la clase por el grupo alternativo) |
+| 4 | `employees` acepta `Ñandú Pérez-Álvarez` | Acepta | Acepta (`\p{L}`) |
+| 5 | `employees` rechaza `<script>` en `name` y en `role` | **Acepta** | Rechaza |
+| 6 | `employees` rechaza `role` con salto de línea | **Acepta** | Rechaza |
+| 7 | `employees` **acepta** `role` «Almacén / Patio & Logística (A)» | Acepta | Acepta |
+| 8 | `employees` rechaza `createdAt` distinto de `request.time` | **Acepta** | Rechaza |
+| 9 | `employees` acepta `createdAt: serverTimestamp()` | Acepta | Acepta |
+| 10 | `employees` rechaza cambiar `code` en un `update` | **Acepta** | Rechaza |
+| 11 | `attendance_logs` rechaza `personName` de solo espacios | **Acepta** | Rechaza |
+| 12 | `settings/kiosk_index` rechaza `people` de más de 5000 | Acepta (>5000) | Rechaza |
+| 13 | `settings/kiosk_index` rechaza `updatedAt` falso | **Acepta** | Rechaza |
+| 14 | **el kiosco NO puede `get` `employees/{code}`** | **Puede** | No puede |
+| 15 | el kiosco **sí** puede `get` `settings/kiosk_index` | Puede | Puede |
+| 16 | el admin y el supervisor siguen leyendo `employees` | Sí | Sí |
+| 17 | `dayKey` **no** se compara con `clientTs` en reglas (A-022) | — | Prueba que documenta la decisión: el día se calcula desde `clientTs` |
+
+Al aplicar: `npm run test:rules` (hoy 91) quedaría ≥ 108, y `npm test`,
+`npm run test:scripts` y `npm run test:browser` en verde. Las pruebas de
+`tests/auditoria/areas1-reglas.test.js` marcadas «demuestra fallo conocido» se
+**invertirán** en ese commit.
+
+### B5.7 Lo que necesita tu OK
+
+1. El alfabeto y los límites de B5.1 (nombre 2–80, cargo ≤ 60).
+2. La desaparición del `get` de `employees` para el kiosco (A-001) y el cambio de
+   `validarCodigo()` a índice + refresco bajo demanda.
+3. Que `createdAt == request.time` (A-021) es aceptable: solo afecta a **futuras**
+   altas; las personas existentes no se tocan y el `update` no valida ese campo.
+4. Si la prueba del apóstrofe falla en el emulador, ¿aceptas la variante con
+   grupo (`^(\p{L}|')…`) o prefieres **quitar el apóstrofe** del alfabeto?
