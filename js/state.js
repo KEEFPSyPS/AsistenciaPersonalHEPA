@@ -38,6 +38,10 @@ export const state = {
   unsubscribers: [],
   /** ¿La pestaña de registros de personal está abierta? (A-024) */
   permitsTabOpen: false,
+  /** Rango de fechas activo en el panel (A-025): `{ from, to }` o `null`. */
+  activeRange: null,
+  /** La vista se quedó en el tope de filas del rango (A-025). */
+  rangeTruncated: false,
 };
 
 /** Busca una persona por id de documento. */

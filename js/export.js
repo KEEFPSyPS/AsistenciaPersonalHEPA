@@ -36,19 +36,34 @@ export function toRows(logs, permitsResolver) {
   });
 }
 
-/** Exporta los registros filtrados a un archivo .xlsx. */
-export async function exportLogsToExcel(logs, permitsResolver) {
+/**
+ * Exporta los registros filtrados a un archivo .xlsx.
+ * @param {object[]} logs
+ * @param {Function} permitsResolver
+ * @param {{rangeNotice?: string}} [options] aviso del rango en la cabecera (A-025)
+ */
+export async function exportLogsToExcel(logs, permitsResolver, { rangeNotice = '' } = {}) {
   const XLSX = await import('xlsx');
   const data = [HEADERS, ...toRows(logs, permitsResolver)];
   const sheet = XLSX.utils.aoa_to_sheet(data);
   sheet['!cols'] = HEADERS.map((_, index) => ({ wch: index === 7 || index === 8 ? 34 : 16 }));
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, 'Asistencias');
+  // Hoja de portada con el rango, para que un archivo parcial se note al abrirlo.
+  const cover = [['Reporte de asistencia', APP_NAME], ['Generado', nowLabel()]];
+  if (rangeNotice) cover.push(['Rango', rangeNotice]);
+  cover.push(['Filas', String(logs.length)]);
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(cover), 'Reporte');
   XLSX.writeFile(book, `${FILE_BASE}.xlsx`);
 }
 
-/** Exporta los registros filtrados a un archivo .pdf. */
-export async function exportLogsToPdf(logs, permitsResolver) {
+/**
+ * Exporta los registros filtrados a un archivo .pdf.
+ * @param {object[]} logs
+ * @param {Function} permitsResolver
+ * @param {{rangeNotice?: string}} [options]
+ */
+export async function exportLogsToPdf(logs, permitsResolver, { rangeNotice = '' } = {}) {
   const [{ default: JsPdf }, autoTableModule] = await Promise.all([
     import('jspdf'),
     import('jspdf-autotable'),
@@ -59,8 +74,9 @@ export async function exportLogsToPdf(logs, permitsResolver) {
   doc.text(`${APP_NAME} - Reporte de Asistencia`, 14, 18);
   doc.setFontSize(9);
   doc.text(`Generado: ${nowLabel()}`, 14, 24);
+  if (rangeNotice) doc.text(rangeNotice.slice(0, 180), 14, 29);
   autoTable(doc, {
-    startY: 28,
+    startY: rangeNotice ? 33 : 28,
     head: [HEADERS],
     body: toRows(logs, permitsResolver),
     styles: { fontSize: 8, cellPadding: 2 },

@@ -445,7 +445,66 @@ Por eso:
 
 ---
 
-## Bloque 4 — Reportes por rango de fechas (A-025): PROPUESTA, sin implementar
+## Bloque 4 — Reportes por rango de fechas (A-025): IMPLEMENTADO (con tu cambio)
+
+**Cambio aprobado e implementado:** la exportación **NO se deshabilita** cuando
+el reporte supera el tope de la vista. Recorre **todas las páginas** del rango
+con barra de progreso, hasta un **tope alto de 50 000 filas** y con aviso previo
+del número estimado de lecturas. La **vista** se queda en **5 000** y avisa
+cuando se trunca. Los filtros de persona, acción y origen siguen aplicándose en
+memoria sobre el rango descargado.
+
+### B4.1 Cómo queda
+
+| Aspecto | Implementación |
+|---|---|
+| **Consulta** | `subscribeLogsRange({from,to})` en `js/repository.js`: `where('clientTs','>=')`, `where('clientTs','<=')`, `orderBy('clientTs','desc')`, `limit(5000)` |
+| **Zona horaria** | `rangeFromDayKeys(desde, hasta)` (`js/utils/rangeQuery.js`) usa `dayKeyRange()` de la app: el «hasta» incluye el día completo |
+| **Vista** | Tope `MAX_RANGE_ROWS = 5000`; si llegan 5 000 se muestra el aviso `#range-notice`: «La vista muestra los 5.000 registros más recientes del rango (…)… la exportación sí descarga el rango completo» |
+| **Exportación** | `fetchLogsRangeExport()` pagina con `startAfter` (`RANGE_PAGE_SIZE = 1000`) hasta una página incompleta o `EXPORT_MAX_ROWS = 50000`. Barra `#export-progress` con «Descargando: N registros…» |
+| **Aviso previo** | Confirmación antes de exportar con `describeRange()`: días, filas estimadas (100 personas × 4 checks × días) y lecturas estimadas |
+| **Rangos largos** | Si el rango supera **90 días**, se pide confirmación al **filtrar** (control de coste) |
+| **Archivo** | Excel: hoja «Reporte» con el rango, el total de filas y si es completo o parcial. PDF: línea de rango bajo la fecha de generación |
+| **Filtros en memoria** | `filterLogsInMemory()` aplica texto, acción y origen sobre lo descargado; la fecha **no** se vuelve a comparar (una sola fuente de verdad) |
+| **Índices** | **Ninguno nuevo.** Ver B4.2 |
+
+### B4.2 Comprobación: solo el índice automático de `clientTs`
+
+`tests/bloque4-rango.test.js` comprueba con un registrador de consultas que:
+
+- los dos `where` son sobre **`clientTs`** (`>=`, `<=`);
+- el único `orderBy` es **`clientTs` DESC;
+- **no** aparece `dayKey`, `personId`, `origin` ni `deviceId` en la consulta
+  (esos se filtran en memoria);
+- `firestore.indexes.json` sigue en `indexes: []` y `fieldOverrides: []`.
+
+Una igualdad de rango sobre **un solo campo** más un `orderBy` sobre **ese mismo
+campo** la resuelve el índice de un solo campo que Firestore crea
+automáticamente. **No hace falta índice compuesto** hasta que se filtre por
+persona u origen **en la consulta** (queda previsto en `EXPECTED_INDEXES = 0`
+de `scripts/integrity-check.mjs`).
+
+### B4.3 Pruebas (14 nuevas, todas en `tests/bloque4-rango.test.js`)
+
+| Grupo | Qué cubre |
+|---|---|
+| Índice | Solo `clientTs` en `where`/`orderBy`; cero índices compuestos; rango de un día = 24 h; sin fechas → sin consulta; una sola fecha deja el otro extremo abierto |
+| Rango y días | `rangeDays` con 1, 31 días y sin rango |
+| Paginación | Topes 50 000 / 5 000 / página 1 000; `startAfter` encadenado hasta página incompleta (2350 filas en 3 páginas); llegar al tope de la vista = truncado |
+| Avisos | Estimación 100 × 4 (30 días → 12 000 lecturas); confirmación > 90 días; texto con días, filas y lecturas; aviso de «supera el tope»; marca «incompleto» |
+
+**Verificación:** `npm test` **177/177** · `test:browser` **15/15** ·
+`npm run build` 18 chunks · `test:rules` 91/91 · `test:scripts` 28/28 ·
+`integrity:check` intacto.
+
+### B4.4 Lo que no se pudo verificar
+
+- El comportamiento real de Firestore con 50 000 filas (el emulador no aplica
+  índices ni límites de producción). Se prueba la **forma** de la consulta y el
+  encadenado de páginas.
+- El índice automático contra producción: se deduce de la documentación
+  (rango sobre un campo + orden por el mismo campo) y se cierra con
+  `verify:prod` cuando lo autorices.
 
 **Esperando tu OK.** Nada de esto está en el código todavía.
 

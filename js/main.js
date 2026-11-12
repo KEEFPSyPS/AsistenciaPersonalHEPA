@@ -46,6 +46,15 @@ function loadFirebaseModules() {
   return sdkReady;
 }
 import { clearSubscriptions, state, trackSubscription } from './state.js';
+import {
+  EXPORT_MAX_ROWS,
+  MAX_RANGE_ROWS,
+  describeRange,
+  estimateReads,
+  needsConfirmation,
+  rangeDays,
+  rangeFromDayKeys,
+} from './utils/rangeQuery.js';
 import { injectSprite } from './ui/icons.js';
 import { initModals } from './ui/modals.js';
 import { showToast } from './ui/toast.js';
@@ -58,9 +67,11 @@ import {
   applyFilters,
   clearFilters,
   exportRejectedCsv,
+  filterLogsInMemory,
   renderFilterChips,
   renderLogs,
   renderQueue,
+  renderRangeNotice,
   retryRejectedLog,
   switchAdminTab,
   syncFromAdmin,
@@ -212,11 +223,79 @@ function subscribeAll() {
   const logsPromise = repo.subscribeLogs(
     (logs) => {
       state.logs = logs;
+      state.rangeTruncated = false;
+      renderRangeNotice({ truncated: false, shown: logs.length, max: 0 });
       renderLogs();
     },
     () => showToast('No se pudieron cargar los registros.', 'error'),
   );
   logsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
+}
+
+/* --------------------- Rango de fechas de los reportes (A-025) --------------------- */
+
+/** Suscripción activa del rango (una sola a la vez). */
+let rangeSubscription = null;
+
+/** Cancela la suscripción de rango, si la hay. */
+export function stopRangeSubscription() {
+  if (rangeSubscription) {
+    rangeSubscription.unsubscribe();
+    rangeSubscription = null;
+  }
+}
+
+/**
+ * Convierte los filtros de fecha del formulario en un rango y suscribe la
+ * consulta. Sin fechas se vuelve a la escucha normal (registros recientes).
+ *
+ * - La VISTA se limita a `MAX_RANGE_ROWS` (5000) y avisa si se trunca.
+ * - Los demás filtros (texto, acción, origen) se siguen aplicando en memoria.
+ */
+export async function applyDateRange() {
+  const desde = byId('filter-date-start')?.value ?? '';
+  const hasta = byId('filter-date-end')?.value ?? '';
+  const range = rangeFromDayKeys(desde, hasta);
+  stopRangeSubscription();
+  if (!range) {
+    state.rangeTruncated = false;
+    renderRangeNotice({ truncated: false, shown: 0, max: 0 });
+    if (repo) {
+      const promise = repo.subscribeLogs(
+        (logs) => {
+          state.logs = logs;
+          filterLogsInMemory();
+        },
+        () => showToast('No se pudieron cargar los registros.', 'error'),
+      );
+      rangeSubscription = await promise;
+    }
+    return null;
+  }
+  const days = rangeDays(range);
+  if (needsConfirmation(days)) {
+    const accepted = await confirmAction({
+      title: 'Reporte de un rango largo',
+      message: `${describeRange(range)}. ¿Continuar?`,
+      acceptLabel: 'Ver el reporte',
+    });
+    if (!accepted) return null;
+  }
+  state.activeRange = range;
+  const promise = repo.subscribeLogsRange(
+    range,
+    (logs) => {
+      // El tope de la vista es MAX_RANGE_ROWS: si llega lleno, puede haber más.
+      state.rangeTruncated = logs.length >= MAX_RANGE_ROWS;
+      renderRangeNotice({ truncated: state.rangeTruncated, shown: logs.length, max: MAX_RANGE_ROWS });
+      state.logs = logs;
+      filterLogsInMemory();
+    },
+    () => showToast('No se pudo cargar el rango de fechas.', 'error'),
+    { maxRows: MAX_RANGE_ROWS },
+  );
+  rangeSubscription = await promise;
+  return range;
 }
 
 /* ------------------------------ Rol en la interfaz ------------------------------ */
@@ -409,10 +488,12 @@ function initAdminPanel() {
         toggleTheme();
         break;
       case 'apply-filters':
+        await applyDateRange();
         applyFilters();
         break;
       case 'clear-filters':
         clearFilters();
+        await applyDateRange();
         break;
       case 'export-excel':
         await exportVisibleLogsToExcel();

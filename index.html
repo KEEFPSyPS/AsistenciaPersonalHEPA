@@ -297,6 +297,13 @@
             <button type="button" class="btn btn--danger" data-action="export-pdf" data-require-admin>PDF</button>
             <button type="button" class="btn btn--info" data-action="share-logs" data-require-admin>Compartir</button>
           </div>
+          <!-- A-025 (Bloque 4): la vista se queda en 5000 filas; la exportación
+               recorre todas las páginas del rango con barra de progreso. -->
+          <div class="filters__actions" id="export-progress" hidden>
+            <progress id="export-progress-bar" max="100" value="0" aria-label="Progreso de la exportación"></progress>
+            <span class="field__help" id="export-progress-text" aria-live="polite">Preparando el reporte…</span>
+          </div>
+          <p class="field__help" id="range-notice" role="status" aria-live="polite" hidden></p>
         </div>
 
         <div class="card list-card">

@@ -40,6 +40,19 @@ import {
 export const MAX_ROWS = 1000;
 
 /**
+ * Tope de la VISTA cuando se filtra por rango (A-025, Bloque 4).
+ * La exportación NO usa este tope: recorre todas las páginas hasta
+ * `EXPORT_MAX_ROWS`.
+ */
+export const MAX_RANGE_ROWS = 5000;
+
+/** Tamaño de página al recorrer un rango para exportar. */
+export const RANGE_PAGE_SIZE = 1000;
+
+/** Tope duro de filas en un reporte exportado: ~5,7 meses de 100 personas. */
+export const EXPORT_MAX_ROWS = 50000;
+
+/**
  * Operaciones por lote al borrar una persona con subcolecciones (A-028).
  * Firestore admite 500 por lote; 400 deja margen para el documento de la
  * persona y para el índice.
@@ -259,7 +272,9 @@ export async function deleteLeave(code, leaveId) {
 
 /* ------------------------------ Asistencias ------------------------------ */
 
-/** Escucha los registros de asistencia más recientes (solo administración). */
+/**
+ * Escucha los registros de asistencia más recientes (solo administración).
+ */
 export async function subscribeLogs(onData, onError, maxRows = MAX_ROWS) {
   const { db, collection, limit, onSnapshot, orderBy, query } = await adminFs();
   const logsQuery = query(collection(db, ...logsPath()), orderBy('clientTs', 'desc'), limit(maxRows));
@@ -268,6 +283,86 @@ export async function subscribeLogs(onData, onError, maxRows = MAX_ROWS) {
     (snapshot) => onData(snapshot.docs.map(toLog)),
     (error) => onError?.(error),
   );
+}
+
+/**
+ * Escucha los registros de un RANGO de fechas (A-025, Bloque 4).
+ *
+ * Filtra por `clientTs` con `>=`/`<=` y ordena por `clientTs DESC`. Esa
+ * combinación la resuelve **el índice automático de un solo campo** que
+ * Firestore crea para `clientTs` (no hace falta ningún índice compuesto:
+ * comprobado en la documentación y en `tests/bloque4-rango.test.js`, que
+ * verifica que la consulta no declara `where` sobre otros campos).
+ *
+ * @param {{from: number, to: number}} range marcas de tiempo del rango (ms)
+ * @param {(logs: object[]) => void} onData
+ * @param {(error: unknown) => void} [onError]
+ * @param {{maxRows?: number, pageSize?: number}} [options]
+ *   `maxRows` es el tope de la VISTA en pantalla (5000 por defecto).
+ * @returns {Promise<{unsubscribe: () => void, pageSize: number}>}
+ */
+export async function subscribeLogsRange(range, onData, onError, { maxRows = MAX_RANGE_ROWS } = {}) {
+  const { db, collection, limit, onSnapshot, orderBy, query, where } = await adminFs();
+  const response = query(
+    collection(db, ...logsPath()),
+    where('clientTs', '>=', range.from),
+    where('clientTs', '<=', range.to),
+    orderBy('clientTs', 'desc'),
+    limit(maxRows),
+  );
+  const unsubscribe = onSnapshot(
+    response,
+    (snapshot) => onData(snapshot.docs.map(toLog)),
+    (error) => onError?.(error),
+  );
+  return { unsubscribe, pageSize: maxRows };
+}
+
+/**
+ * Descarga TODAS las páginas de un rango (para exportar, A-025).
+ *
+ * La vista en pantalla puede quedarse en `MAX_RANGE_ROWS`, pero la
+ * exportación no debe quedarse corta. Esta función pagina con
+ * `startAfter(clientTs del último documento)` hasta:
+ *   - llegar al tope duro `maxRows` (50 000 por defecto), o
+ *   - recibir una página incompleta (fin del rango).
+ *
+ * `onProgress` recibe `(descargados, tope)` para la barra de progreso.
+ *
+ * @param {{from: number, to: number}} range
+ * @param {{pageSize?: number, maxRows?: number, onProgress?: (done: number, max: number) => void}} [options]
+ * @returns {Promise<{logs: object[], complete: boolean, pages: number}>}
+ */
+export async function fetchLogsRangeExport(range, { pageSize = RANGE_PAGE_SIZE, maxRows = EXPORT_MAX_ROWS, onProgress } = {}) {
+  const { db, collection, getDocs, limit, orderBy, query, startAfter, where } = await adminFs();
+  const logs = [];
+  let cursor = null;
+  let pages = 0;
+  let complete = false;
+  for (;;) {
+    const remaining = maxRows - logs.length;
+    if (remaining <= 0) break;
+    const size = Math.min(pageSize, remaining);
+    const base = query(
+      collection(db, ...logsPath()),
+      where('clientTs', '>=', range.from),
+      where('clientTs', '<=', range.to),
+      orderBy('clientTs', 'desc'),
+      limit(size),
+    );
+    const page = await getDocs(cursor ? query(base, startAfter(cursor)) : base);
+    pages += 1;
+    page.docs.forEach((item) => logs.push(toLog(item)));
+    onProgress?.(logs.length, maxRows);
+    cursor = page.docs[page.docs.length - 1] ?? null;
+    if (page.size < size) {
+      // Página incompleta: no quedan más registros en el rango.
+      complete = true;
+      break;
+    }
+    if (!cursor) break;
+  }
+  return { logs, complete: complete || logs.length < maxRows, pages };
 }
 
 /**

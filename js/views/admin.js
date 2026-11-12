@@ -5,7 +5,7 @@
 import { ACTION_ORDER, ACTIONS, MESSAGES } from '../config.js';
 import { state, visibleLogs } from '../state.js';
 import { byId, escapeHtml, setText } from '../utils/dom.js';
-import { dayKeyRange, formatDateTime, formatDayKeyShort } from '../utils/format.js';
+import { formatDateTime, formatDayKeyShort } from '../utils/format.js';
 import { permitsSummary } from '../utils/permisos.js';
 import { showToast } from '../ui/toast.js';
 import { emptyStateMarkup, logRowMarkup } from '../ui/render.js';
@@ -80,6 +80,14 @@ export function renderFilterChips() {
 }
 
 /** Aplica los filtros actuales del formulario. */
+/**
+ * Aplica los filtros actuales del formulario.
+ *
+ * Las fechas ya no se filtran solo en memoria: si hay rango, `main.js` vuelve a
+ * suscribirse con `subscribeLogsRange` (consulta por `clientTs`, índice
+ * automático) y aquí solo se aplican los demás filtros (texto, acción, origen)
+ * sobre lo recibido.
+ */
 export function applyFilters() {
   const text = (byId('filter-text')?.value ?? '').toLowerCase().trim();
   const dateStart = byId('filter-date-start')?.value ?? '';
@@ -87,23 +95,8 @@ export function applyFilters() {
   const actions = Array.from(document.querySelectorAll('.filter-action:checked')).map((input) => input.value);
   const origins = Array.from(document.querySelectorAll('.filter-origin:checked')).map((input) => input.value);
 
-  const startRange = dateStart ? dayKeyRange(dateStart) : null;
-  const endRange = dateEnd ? dayKeyRange(dateEnd) : null;
-
   state.filters = { text, dateStart, dateEnd, actions: new Set(actions), origins: new Set(origins) };
-  state.filteredLogs = state.logs.filter((log) => {
-    const matchesText = !text
-      || log.personName.toLowerCase().includes(text)
-      || log.personId.toLowerCase().includes(text);
-    const matchesAction = actions.length === 0 || actions.includes(log.action);
-    const matchesOrigin = origins.length === 0 || origins.includes(log.origin);
-    // Se compara contra el fin del día para no excluir el último día del rango.
-    const afterStart = !startRange || (log.clientTs ?? 0) >= startRange.start;
-    const beforeEnd = !endRange || (log.clientTs ?? 0) <= endRange.end;
-    return matchesText && matchesAction && matchesOrigin && afterStart && beforeEnd;
-  });
-
-  renderLogs();
+  filterLogsInMemory();
 }
 
 /** Limpia los filtros y muestra todo. */
@@ -118,6 +111,51 @@ export function clearFilters() {
   state.filteredLogs = null;
   state.filters = { text: '', dateStart: '', dateEnd: '', actions: new Set(), origins: new Set() };
   renderLogs();
+}
+
+/**
+ * Aplica en memoria los filtros que NO son de fecha (texto, acción, origen).
+ *
+ * La fecha ya viene filtrada por la consulta cuando hay rango, así que aquí no
+ * se vuelve a comparar (evita dos fuentes de verdad y discrepancias de zona
+ * horaria). Si no hay rango, `state.logs` son los registros recientes.
+ */
+export function filterLogsInMemory() {
+  const { text = '', actions = new Set(), origins = new Set(['qr', 'manual']) } = state.filters ?? {};
+  const actionList = Array.from(actions ?? []);
+  const originList = Array.from(origins ?? []);
+  state.filteredLogs = state.logs.filter((log) => {
+    const matchesText = !text
+      || log.personName.toLowerCase().includes(text)
+      || log.personId.toLowerCase().includes(text);
+    const matchesAction = actionList.length === 0 || actionList.includes(log.action);
+    const matchesOrigin = originList.length === 0 || originList.includes(log.origin);
+    return matchesText && matchesAction && matchesOrigin;
+  });
+  renderLogs();
+}
+
+/**
+ * Aviso de rango truncado en la vista (A-025).
+ *
+ * La vista se queda en `MAX_RANGE_ROWS`; la exportación sí recorre todas las
+ * páginas. El aviso explica justo eso para que nadie crea que faltan datos.
+ *
+ * @param {{truncated: boolean, shown: number, max: number}} info
+ */
+export function renderRangeNotice(info = { truncated: false, shown: 0, max: 0 }) {
+  const notice = byId('range-notice');
+  if (!notice) return;
+  toggleHidden(notice, !info.truncated);
+  if (!info.truncated) {
+    setText(notice, '');
+    return;
+  }
+  setText(
+    notice,
+    `La vista muestra los ${info.max.toLocaleString('es-MX')} registros más recientes del rango (recibidos ${info.shown.toLocaleString('es-MX')}). `
+    + 'Acota las fechas para ver el resto; la exportación sí descarga el rango completo.',
+  );
 }
 
 /** Texto de permisos/incapacidades de una persona (caché en memoria). */
