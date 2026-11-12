@@ -1,0 +1,30 @@
+[
+  {
+    "id": "PRUEBA-01",
+    "data": {
+      "code": "PRUEBA-01",
+      "name": "Persona Uno",
+      "role": "Prueba",
+      "active": true,
+      "photoUrl": "",
+      "createdAt": {
+        "_seconds": 1794496412,
+        "_nanoseconds": 563000000
+      }
+    }
+  },
+  {
+    "id": "PRUEBA-02",
+    "data": {
+      "code": "PRUEBA-02",
+      "name": "Persona Dos",
+      "role": "Prueba",
+      "active": true,
+      "photoUrl": "",
+      "createdAt": {
+        "_seconds": 1794496412,
+        "_nanoseconds": 691000000
+      }
+    }
+  }
+]

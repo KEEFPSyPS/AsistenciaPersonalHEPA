@@ -10,11 +10,12 @@ import { permitsSummary } from '../utils/permisos.js';
 import { showToast } from '../ui/toast.js';
 import { emptyStateMarkup, logRowMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
-import { SEND_STATE, entriesByState, rejectedToCsv } from '../offline/ledger.js';
+import { SEND_STATE, canRetry, entriesByState, rejectedReasonLabel, rejectedToCsv } from '../offline/ledger.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
+import { reintentarRechazado } from '../asistencia.js';
 
 /** Cambia de pestaña en el panel. */
-export function switchAdminTab(tabId) {
+export function switchAdminTab(tabId, { onPermitsTabChange } = {}) {
   ['logs', 'people', 'records'].forEach((id) => {
     const panel = byId(`panel-${id}`);
     const button = byId(`tab-${id}`);
@@ -23,6 +24,9 @@ export function switchAdminTab(tabId) {
     button?.classList.toggle('is-active', active);
     button?.setAttribute('aria-selected', String(active));
   });
+  // A-024: las suscripciones de permisos se abren al entrar en «Registros» y
+  // se cancelan al salir. Se avisa al llamador (main.js) para que las gestione.
+  onPermitsTabChange?.(tabId === 'records');
 }
 
 /** Oculta o muestra un elemento con el atributo `hidden` y la clase `hidden`. */
@@ -177,8 +181,14 @@ export function renderQueue() {
     const when = formatDateTime(entry.clientTs);
     const origin = entry.origin === 'manual' ? 'Manual' : 'QR';
     const reason = entry.state === SEND_STATE.REJECTED
-      ? `<span class="badge badge--inactive">${escapeHtml(entry.errorCode || 'sin detalle')}</span>`
+      ? `<span class="badge badge--inactive" title="${escapeHtml(entry.errorCode || '')}">${escapeHtml(rejectedReasonLabel(entry.errorCode))}</span>`
       : '<span class="badge badge--pending">En cola</span>';
+    // A-012: reintento visible solo para rechazos que puede resolver un
+    // reintento (cuota o conexión) y siempre con comprobación en el servidor.
+    const retry = canRetry(entry)
+      ? `<button type="button" class="btn btn--ghost btn--sm" data-action="retry-rejected"
+                 data-id="${escapeHtml(entry.id)}" aria-label="Reintentar el envío de ${escapeHtml(entry.personName ?? entry.personId ?? 'este registro')}">Reintentar</button>`
+      : '';
     return `
       <li class="queue-item" data-state="${entry.state}">
         <span class="queue-item__state">${STATE_LABELS[entry.state] ?? entry.state}</span>
@@ -187,8 +197,38 @@ export function renderQueue() {
           <span class="queue-item__meta">${escapeHtml(actionLabel)} · ${escapeHtml(origin)} · ${escapeHtml(when)}</span>
         </span>
         ${reason}
+        ${retry}
       </li>`;
   }).join('');
+}
+
+/**
+ * Reintenta un envío rechazado (A-012).
+ *
+ * Primero comprueba en el servidor que el documento no existe; si ya está,
+ * solo se marca como sincronizado. Después reenvía con el MISMO id, así que un
+ * doble clic nunca duplica el registro.
+ *
+ * @param {string} logId
+ */
+export async function retryRejectedLog(logId) {
+  const button = document.querySelector(`[data-action="retry-rejected"][data-id="${CSS.escape(logId)}"]`);
+  button?.setAttribute('aria-busy', 'true');
+  try {
+    const outcome = await reintentarRechazado(logId);
+    if (outcome.ok && outcome.alreadySynced) {
+      showToast('Ese registro ya estaba en el servidor: se marcó como sincronizado.', 'info');
+    } else if (outcome.ok) {
+      showToast('Registro reenviado y confirmado por el servidor.', 'success');
+    } else if (outcome.code === 'queued') {
+      showToast('Sin conexión. Se reintentará cuando vuelva la red.', 'warning');
+    } else {
+      showToast('No se pudo reenviar. Si el rechazo es de las reglas, avisa al administrador.', 'error');
+    }
+  } finally {
+    button?.removeAttribute('aria-busy');
+    renderQueue();
+  }
 }
 
 /** Descarga un CSV con los envíos rechazados de este dispositivo. */

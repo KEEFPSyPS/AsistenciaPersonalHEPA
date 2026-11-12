@@ -78,8 +78,31 @@ export function openNewPerson() {
   setText('person-submit', 'Guardar y generar QR');
   byId('person-form')?.reset();
   if (byId('person-active')) byId('person-active').checked = true;
+  // En el alta el código se puede escribir.
+  setCodeLocked(false);
   openModal('modal-person');
   byId('person-code')?.focus();
+}
+
+/**
+ * Bloquea o desbloquea el campo del código (A-007).
+ *
+ * El código es el id del documento y el contenido del QR: cambiarlo dejaría
+ * huérfanas las asistencias, los permisos y las incapacidades de la persona
+ * anterior. Al editar queda de solo lectura; para asignar otro código se crea
+ * una persona nueva y se desactiva la anterior.
+ *
+ * @param {boolean} locked
+ */
+export function setCodeLocked(locked) {
+  const input = byId('person-code');
+  if (!input) return;
+  input.readOnly = locked;
+  input.setAttribute('aria-readonly', String(locked));
+  if (locked) input.setAttribute('aria-describedby', 'person-code-help person-code-locked person-code-error');
+  else input.setAttribute('aria-describedby', 'person-code-help person-code-error');
+  setHidden('person-code-locked', !locked);
+  setHidden('person-code-help', locked);
 }
 
 /** Abre el modal en modo edición. */
@@ -93,6 +116,8 @@ export function openEditPerson(personId) {
   if (byId('person-name')) byId('person-name').value = person.name;
   if (byId('person-role')) byId('person-role').value = person.role;
   if (byId('person-active')) byId('person-active').checked = person.active !== false;
+  // A-007: el código queda bloqueado al editar.
+  setCodeLocked(true);
   openModal('modal-person');
 }
 
@@ -126,7 +151,11 @@ function clearPersonErrors() {
 /** Valida el formulario de persona. */
 function validatePersonForm() {
   clearPersonErrors();
-  const code = normalizeCode(byId('person-code')?.value ?? '');
+  const edited = personById(state.editingPersonId);
+  // A-007: al editar, el código NO se toma del formulario: se usa el de la
+  // persona. Así ni un cambio por consola ni un campo manipulado puede mover
+  // el id del documento.
+  const code = edited ? edited.code : normalizeCode(byId('person-code')?.value ?? '');
   const name = byId('person-name')?.value?.trim() ?? '';
   const role = byId('person-role')?.value?.trim() ?? '';
 
@@ -140,11 +169,13 @@ function validatePersonForm() {
     byId('person-code')?.focus();
     return null;
   }
-  const duplicated = state.people.some((person) => person.code === code && person.id !== state.editingPersonId);
-  if (duplicated) {
-    showFieldError('person-code', MESSAGES.duplicateCode);
-    byId('person-code')?.focus();
-    return null;
+  if (!edited) {
+    const duplicated = state.people.some((person) => person.code === code);
+    if (duplicated) {
+      showFieldError('person-code', MESSAGES.duplicateCode);
+      byId('person-code')?.focus();
+      return null;
+    }
   }
   if (!name) {
     showFieldError('person-name', 'Escribe el nombre completo.');

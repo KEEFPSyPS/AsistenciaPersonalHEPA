@@ -73,6 +73,8 @@ function build() {
     }
   }
 
+  // La versión viaja al bundle y al aviso de actualización (A-043).
+  env.VITE_APP_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + ' (' + mode + ')';
   console.log(`[build] modo ${mode} → ${outDir}/`);
   const result = spawnSync(
     process.platform === 'win32' ? 'npx.cmd' : 'npx',

@@ -46,7 +46,7 @@ Un commit por bloque; las pruebas (`npm test`, `npm run test:rules`,
 | Bloque | Qué | Hallazgos | Estado |
 |---|---|---|---|
 | 1 | **Higiene**: índices canónicos (`{ "indexes": [], "fieldOverrides": [] }`), `EXPECTED_INDEXES`, manifiesto, documento de índices, prueba flamante, docs (SEGURIDAD, README, DESPLIEGUE), `dist/` regenerado | A-002, A-003, A-014, A-018, A-031, A-045b, A-009 | **corregido** |
-| 2 | **Uso diario** (sin tocar reglas): cierre de sesión del admin, inactividad 10 min, código bloqueado al editar, reintento de rechazados, aviso de reloj, una sola pestaña, borrado en lotes, aviso global de errores, `resource-exhausted`, recarga con formulario, desvincular borra todo, permisos por pestaña | A-004, A-005, A-006, A-007, A-008, A-012, A-015, A-016, A-017, A-024, A-027, A-028, A-042, A-043 | pendiente |
+| 2 | **Uso diario** (sin tocar reglas): cierre de sesión del admin, inactividad 10 min, código bloqueado al editar, reintento de rechazados, aviso de reloj, una sola pestaña, borrado en lotes, aviso global de errores, `resource-exhausted`, recarga con formulario, desvincular borra todo, permisos por pestaña | A-004, A-005, A-006, A-007, A-008, A-012, A-015, A-016, A-017, A-024, A-027, A-028, A-042, A-043 | **corregido** (A-006 y A-042, parcial) |
 | 3 | **Exportaciones y dependencias**: `sanitizeCell`, CSV UTF-8 con BOM en lugar de Excel, jsPDF/autotable al día, versiones exactas, `npm audit` antes/después | A-040, A-013 | pendiente |
 | 4 | **Reportes por rango de fechas**: propuesta escrita (consulta, índices, aviso de límite) **antes** de implementar | A-025 | **pendiente de tu OK** |
 | 5 | **Reglas** (diff preparado, sin aplicar hasta tu aprobación): kiosco sin `get` de `employees`, alfabeto de nombre y cargo, `createdAt`, `dayKey`, índice | A-001, A-020, A-021, A-022, A-023 | **pendiente de tu OK** |
@@ -81,8 +81,8 @@ verde) y `tests/auditoria/lib/cobertura.mjs` (informe
 | A-002 | P1 | `firestore.indexes.json` tenía 4 índices sin confirmar (el commit tenía 7) porque `firebase init firestore` lo reescribió; `firebase.json` lo publicaría. **Corregido**: `{ "indexes": [], "fieldOverrides": [] }`, `EXPECTED_INDEXES = 0`, manifiesto y DESPLIEGUE §1.3 alineados. El «3 índices en producción» es SUPUESTO. | **corregido** (Bloque 1) |
 | A-003 | P0 | La tabla de permisos y la sección de riesgos de `docs/SEGURIDAD.md` no coinciden con las reglas ni con la conducta real. **Corregido**: tabla por unidad de permiso (`get`/`list`/`read`), riesgos con «detectable con» y justificación correcta de la anulación. | **corregido** (Bloque 1) |
 | A-011 | P1 | Nada limita la cantidad de asistencias que escribe el kiosco. **Decisión: NO** documento «slot» ni Cloud Functions (las transacciones no funcionan sin conexión, `exists()` no ve lo del mismo lote, un slot por persona/acción/día bloquea usos legítimos y un límite de frecuencia choca con la ráfaga al reconectar). Se resuelve con **controles operativos** en el Bloque 6. | **pendiente** (Bloque 6) |
-| A-012 | P1 | Un `permission-denied` se marca «rechazado» y no se puede reintentar desde la interfaz. | VERIFICADO |
-| A-016 | P1 | Reloj adelantado/atrasado: el servidor rechaza y la app no avisa. | VERIFICADO (código) |
+| A-012 | P1 | Un `permission-denied` se marca «rechazado» y no se puede reintentar desde la interfaz. **Corregido**: botón «Reintentar» (solo rechazos de cuota/conexión, tras `logExistsOnServer()`), motivo legible y `logId` en el CSV. | **corregido** (Bloque 2) |
+| A-016 | P1 | Reloj adelantado/atrasado: el servidor rechaza y la app no avisa. **Corregido**: comparación con la cabecera `Date` de la propia app (HEAD sin caché), aviso y bloqueo si el desfase supera 2 min; sin red, último desfase guardado. | **corregido** (Bloque 2) |
 | A-020 | P2 | Sin validación de contenido: nombre de solo saltos de línea, cargo con `<script>`, `personName` con espacios. | VERIFICADO (prueba) |
 | A-021 | P2 | `employees.createdAt` es libre (fecha del cliente, incluso futura). | VERIFICADO (prueba) |
 | A-022 | P2 | `dayKey` no se compara con `clientTs`. | VERIFICADO (prueba) |
@@ -396,10 +396,10 @@ de app).
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
 | A-002 | P0 | (índices) Ver área 1. | **corregido** |
-| A-024 | P2 | Suscripciones de permisos: el supervisor abre una por persona y la pestaña se oculta sin cancelarlas. | VERIFICADO |
+| A-024 | P2 | Suscripciones de permisos: el supervisor abre una por persona y la pestaña se oculta sin cancelarlas. **Corregido**: solo se suscriben al abrir «Registros» y se cancelan al salir. | **corregido** (Bloque 2) |
 | A-025 | P2 | Los listeners no tienen filtro de fecha ni paginación: 1000 registros por regla de Firestore. | VERIFICADO |
 | A-026 | P2 | Cada escritura del kiosco cuesta 1 lectura extra por `exists()`; cada cambio de persona cuesta 1 lectura del índice + escritura de hasta 5000 entradas. | VERIFICADO (código) |
-| A-027 | P2 | Con datos reales se agota la cuota gratuita; la app no distingue `resource-exhausted` en los mensajes. | SUPUESTO (cuota) / VERIFICADO (mensajes) |
+| A-027 | P2 | Con datos reales se agota la cuota gratuita; la app no distingue `resource-exhausted` en los mensajes. **Corregido parcial**: al registrar se espera un instante la confirmación y, si es `resource-exhausted`, se dice «guardado en este dispositivo, pendiente de enviar» (las cifras de cuota siguen siendo SUPUESTO). | **corregido** (Bloque 2) |
 
 #### A-024 · Suscripciones de permisos sin cancelar para supervisor (P2) — VERIFICADO
 
@@ -475,14 +475,14 @@ explícito. **Esfuerzo:** 0,5 d.
 
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
-| A-005 | P1 | Dos pestañas en la tablet: no se detecta; comparten `localStorage` e IndexedDB. | VERIFICADO (código) |
-| A-006 | P1 | Dos administradores editando personas: el índice (`settings/kiosk_index`) se pierde («última escritura gana») y no hay «Reconstruir índice». | VERIFICADO (código) |
-| A-007 | P1 | Cambiar el código de una persona crea un duplicado lógico y no migra subcolecciones. | VERIFICADO (código) |
-| A-012 | P1 | Rechazos sin verificación y sin reintento (área 1). | VERIFICADO |
-| A-015 | P2 | Sin manejador global de errores (`unhandledrejection`/`error`). | VERIFICADO |
-| A-016 | P1 | Reloj sin aviso (área 1). | VERIFICADO |
-| A-017 | P2 | El temporizador de inactividad se reinicia con cualquier toque; en segundo plano se congela. | VERIFICADO (código) |
-| A-028 | P2 | Borrar una persona no garantiza el borrado completo (subcolecciones >500, documentos «fantasma» de la app antigua). | SUPUESTO |
+| A-005 | P1 | Dos pestañas en la tablet: no se detecta; comparten `localStorage` e IndexedDB. **Corregido**: Web Locks (`ifAvailable`) — la segunda pestaña muestra un aviso claro y no permite registrar. | **corregido** (Bloque 2) |
+| A-006 | P1 | Dos administradores editando personas: el índice (`settings/kiosk_index`) se pierde («última escritura gana») y no hay «Reconstruir índice». **Corregido**: el índice se escribe en una transacción que RELEE antes de escribir. El botón «Reconstruir índice» queda para el Bloque 6 (el módulo `js/admin/kioskIndexAdmin.js` ya lo implementa en lotes de 400). | **corregido** parcial (Bloque 2) |
+| A-007 | P1 | Cambiar el código de una persona crea un duplicado lógico y no migra subcolecciones. **Corregido (opción a)**: el código queda bloqueado al editar y la interfaz explica que se crea otra persona y se desactiva la anterior. | **corregido** (Bloque 2) |
+| A-012 | P1 | Rechazos sin verificación y sin reintento (área 1). **Corregido** en el área 1. | **corregido** (Bloque 2) |
+| A-015 | P2 | Sin manejador global de errores (`unhandledrejection`/`error`). **Corregido**: manejador global con mensaje genérico en español, sin datos personales. | **corregido** (Bloque 2) |
+| A-016 | P1 | Reloj sin aviso (área 1). **Corregido** en el área 1. | **corregido** (Bloque 2) |
+| A-017 | P2 | El temporizador de inactividad se reinicia con cualquier toque; en segundo plano se congela. **Corregido**: el contador del kiosco se reinicia solo con interacción en el teclado, `resetKiosco()` al pasar a segundo plano y el ciclo de sincronización se pausa y se reanuda. | **corregido** (Bloque 2) |
+| A-028 | P2 | Borrar una persona no garantiza el borrado completo (subcolecciones >500, documentos «fantasma» de la app antigua). **Corregido** para las subcolecciones actuales: borrado en lotes de 400. Los documentos «fantasma» de la app antigua siguen siendo SUPUESTO (no se reprodujo). | **corregido** (Bloque 2) |
 
 Pruebas: `tests/auditoria/areas1-reglas.test.js` (A-011, límites del reloj),
 `tests/auditoria/areas7-intermitencia.test.js` y las suites existentes
@@ -583,8 +583,8 @@ lotes de 400 + borrado de `artifacts`. **Esfuerzo:** 0,5 d.
 
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
-| A-004 | P1 | Cerrar sesión de admin en la tablet **borra el índice del kiosco** y no cierra la sesión por inactividad. | VERIFICADO (código) |
-| A-008 | P2 | «Desvincular dispositivo» no borra la cola, los contadores ni el índice local. | VERIFICADO (código) |
+| A-004 | P1 | Cerrar sesión de admin en la tablet **borra el índice del kiosco** y no cierra la sesión por inactividad. **Corregido**: el cierre de sesión ya no toca el kiosco y vacía el panel; cierre por inactividad a los 10 min con aviso de 1 min (solo teclado). | **corregido** (Bloque 2) |
+| A-008 | P2 | «Desvincular dispositivo» no borra la cola, los contadores ni el índice local. **Corregido**: desvincular borra `hepa.*`, `hepaAdmin.*`, la sesión, las bases de IndexedDB y las cachés `firebase-*`, con confirmación. | **corregido** (Bloque 2) |
 | A-019 | P3 | Mensajes de Auth correctos frente a enumeración, pero sin límite de intentos del cliente en login/desvincular. | VERIFICADO (código) |
 
 #### A-004 · Cierre de sesión de admin en una tablet compartida (P1) — VERIFICADO (código)
@@ -657,7 +657,7 @@ cliente: el *enforcement* se hace en la consola. **Sin hallazgos.**
 | A-014 | P1 | La CSP documentada en `docs/SEGURIDAD.md` §5 no coincide con la de `firebase.json`. **Corregido**: §5 copia la CSP real y aclara que `apis.google.com` y el dominio `firebaseapp.com` **no** están en ella. | **corregido** (Bloque 1) |
 | A-040 | P2 | Inyección de fórmulas en CSV y Excel. | VERIFICADO (pruebas) |
 | A-041 | P3 | Contenido de los QR: se valida el patrón antes de usarlo; falta un mensaje específico. | VERIFICADO (código) |
-| A-042 | P2 | Datos personales en `localStorage` y en la caché de Firestore del dispositivo. | VERIFICADO (código) |
+| A-042 | P2 | Datos personales en `localStorage` y en la caché de Firestore del dispositivo. **Corregido parcial**: el índice local caduca a los 30 días y desvincular borra todo lo local (A-008). El directorio mínimo del kiosco sigue en el Bloque 5 (A-001). | **corregido** parcial (Bloque 2) |
 
 #### A-013 · Dependencias (P1) — VERIFICADO
 
@@ -753,7 +753,7 @@ además, caducar el índice a 30 días y borrarlo al desvincular. **Esfuerzo:** 
 
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
-| A-043 | P2 | Actualización del service worker: el aviso nunca se aplica solo; con un registro a medias o desde el panel no se aplica nunca. Precarga de 2,6 MB. | VERIFICADO (código) |
+| A-043 | P2 | Actualización del service worker: el aviso nunca se aplica solo; con un registro a medias o desde el panel no se aplica nunca. Precarga de 2,6 MB. **Corregido**: confirmación si hay un formulario con datos, `retryPendingUpdate()` al volver al kiosco y la versión en el aviso. | **corregido** (Bloque 2) |
 | A-044 | P3 | No existe pantalla de diagnóstico para soporte. | SUPUESTO (no implementada) |
 | A-045 | P3 | No hay prueba de resistencia (heap, listeners) ni de volumen (5000 registros / 200 personas). | SUPUESTO |
 

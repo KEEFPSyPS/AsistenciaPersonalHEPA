@@ -1,0 +1,19 @@
+[
+  {
+    "id": "log-prueba-1",
+    "data": {
+      "personId": "PRUEBA-01",
+      "personName": "Persona Uno",
+      "personRole": "Prueba",
+      "action": "ENTRADA",
+      "origin": "manual",
+      "ts": {
+        "_seconds": 1794496412,
+        "_nanoseconds": 698000000
+      },
+      "clientTs": 1794496412698,
+      "dayKey": "2026-01-05",
+      "deviceId": "tablet-0001"
+    }
+  }
+]

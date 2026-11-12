@@ -36,6 +36,8 @@ export const state = {
   corrections: new Map(),
   /** Suscripciones activas de Firestore, para cancelarlas al salir. */
   unsubscribers: [],
+  /** ¿La pestaña de registros de personal está abierta? (A-024) */
+  permitsTabOpen: false,
 };
 
 /** Busca una persona por id de documento. */

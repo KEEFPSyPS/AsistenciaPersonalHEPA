@@ -79,6 +79,7 @@ cp .env.example .env.local       # Linux / macOS
 | `npm run test:all` | Ambas suites (`test` + `test:rules`) |
 | `npm run integrity:check` | Verifica hashes y cabeceras de los archivos críticos |
 | `npm run integrity:update` | Regenera los hashes aprobados (solo el responsable) |
+| `npm run test:browser` | Pruebas en el navegador del build de emuladores (Playwright): pestaña única, avisos y errores |
 
 ## 3. Desarrollo local con emuladores
 

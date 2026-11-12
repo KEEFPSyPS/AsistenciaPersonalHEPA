@@ -99,6 +99,37 @@ export function entriesByState(sendState) {
   return readLedger().filter((entry) => entry.state === sendState);
 }
 
+/** Interpretación legible de los códigos de error del servidor. */
+const ERROR_HINTS = {
+  'permission-denied': 'Rechazado por las reglas del servidor',
+  'resource-exhausted': 'El servidor está sin cuota; se puede reintentar',
+  unavailable: 'Sin conexión con el servidor',
+  'not-confirmed': 'No se confirmó en el servidor',
+  'enqueue-failed': 'No se pudo guardar en el dispositivo',
+  unknown: 'Error desconocido',
+};
+
+/**
+ * Motivo legible de un rechazo (A-012).
+ * @param {string} errorCode código de error de Firestore
+ */
+export function rejectedReasonLabel(errorCode) {
+  const code = String(errorCode ?? '') || 'unknown';
+  return ERROR_HINTS[code] ?? `Error del servidor (${code})`;
+}
+
+/**
+ * Decide si una entrada rechazada admite reintento (A-012).
+ * Solo los rechazos por falta de cuota o por conexión: un rechazo de las
+ * reglas no se resuelve reintentando.
+ * @param {{state: string, errorCode?: string}} entry
+ */
+export function canRetry(entry) {
+  if (!entry || entry.state !== SEND_STATE.REJECTED) return false;
+  const code = String(entry.errorCode ?? '');
+  return code === 'resource-exhausted' || code === 'unavailable' || code === 'not-confirmed';
+}
+
 /** Número de envíos pendientes (sin confirmar por el servidor). */
 export function pendingCount() {
   return entriesByState(SEND_STATE.PENDING).length;
@@ -121,14 +152,21 @@ export function clearLedger() {
 
 /**
  * Exporta los rechazados a CSV.
+ *
+ * Incluye el `logId` para que el administrador pueda localizar el documento
+ * en Firestore o pedir ayuda con el incidente (A-012). Los valores que
+ * empiezan con `=`, `+`, `-`, `@`, tabulador o retorno se neutralizan con una
+ * comilla simple (A-040, misma regla que en las exportaciones del panel).
+ *
  * @returns {string} contenido CSV listo para descargar
  */
 export function rejectedToCsv() {
   const rows = [
-    ['codigo', 'accion', 'origen', 'fecha_evento', 'dispositivo', 'motivo_rechazo', 'registrado'],
+    ['log_id', 'codigo', 'accion', 'origen', 'fecha_evento', 'dispositivo', 'motivo_rechazo', 'registrado'],
   ];
   entriesByState(SEND_STATE.REJECTED).forEach((entry) => {
     rows.push([
+      entry.id ?? '',
       entry.personId ?? '',
       entry.action ?? '',
       entry.origin ?? '',

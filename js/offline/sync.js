@@ -102,10 +102,37 @@ export function startSyncLoop({ intervalSeconds = OFFLINE.syncIntervalSeconds } 
   onlineHandler = run;
   visibilityHandler = () => {
     if (document.visibilityState === 'visible') run();
+    else pauseSyncLoop();
   };
   window.addEventListener('online', onlineHandler);
   document.addEventListener('visibilitychange', visibilityHandler);
   return stopSyncLoop;
+}
+
+/**
+ * Pausa el ciclo periódico mientras la pestaña está en segundo plano (A-017).
+ *
+ * Con la pantalla apagada o la pestaña oculta no tiene sentido consultar el
+ * servidor cada 30 s: gasta batería y lecturas. Al volver a primer plano,
+ * `resumeSyncLoop()` lo reanuda y hace una comprobación inmediata (incluidos
+ * los checks que se hicieron con la pantalla apagada, si el navegador no los
+ * envió solo).
+ */
+export function pauseSyncLoop() {
+  if (syncTimer) clearInterval(syncTimer);
+  syncTimer = null;
+}
+
+/**
+ * Reanuda el ciclo y comprueba los pendientes ahora mismo.
+ * @returns {Promise<{checked: number, synced: number, rejected: number}>|null}
+ */
+export async function resumeSyncLoop() {
+  if (!syncTimer && onlineHandler) {
+    syncTimer = setInterval(() => void reconcilePending(false), OFFLINE.syncIntervalSeconds * 1000);
+  }
+  if (!onlineHandler) return null;
+  return syncNow();
 }
 
 /** Detiene el ciclo de sincronización. */
@@ -116,6 +143,14 @@ export function stopSyncLoop() {
   if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
   onlineHandler = null;
   visibilityHandler = null;
+}
+
+/**
+ * Indica si el ciclo periódico está activo (no pausado ni detenido).
+ * Sirve para las pruebas y para la pantalla de diagnóstico (A-044).
+ */
+export function isSyncLoopRunning() {
+  return syncTimer !== null;
 }
 
 /** Fuerza una comprobación inmediata (botón "Sincronizar ahora"). */

@@ -31,6 +31,7 @@
     "verify:access": "firebase emulators:exec --only firestore --project demo-hepa \"node scripts/verify-access.mjs\"",
     "test:scripts": "firebase emulators:exec --only firestore --project demo-hepa \"node scripts/test-production-scripts.mjs\"",
     "test:all": "npm run test && npm run test:rules",
+    "test:browser": "node tools/test-bloque2.mjs",
     "audit:rules": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.auditoria.config.js tests/auditoria tests/rules tests/offline.test.js tests/asistencia.test.js\"",
     "audit:coverage": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.auditoria.config.js tests/auditoria tests/rules\" && node tests/auditoria/lib/cobertura.mjs --project demo-hepa --out docs/auditoria-cobertura.md",
     "backup:audit": "node tests/auditoria/lib/respaldo-emulador.mjs",

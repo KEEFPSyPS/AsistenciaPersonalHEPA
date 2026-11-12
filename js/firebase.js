@@ -207,6 +207,28 @@ export function clearAdminLocalData() {
   }
 }
 
+/**
+ * Termina la caché persistente del kiosco (A-008).
+ *
+ * Se usa SOLO al desvincular el dispositivo: hay que cerrar Firestore antes de
+ * borrar su IndexedDB, porque con la caché abierta el navegador podría volver
+ * a escribir en ella después de la limpieza. La siguiente petición recrea la
+ * app y la caché desde cero.
+ */
+export async function terminateKioskFirebase() {
+  if (!kioskServices) return;
+  try {
+    const [{ db }, firestoreModule] = await Promise.all([
+      kioskServices,
+      import('firebase/firestore'),
+    ]);
+    await firestoreModule.terminate(db);
+  } catch {
+    // Si ya estaba terminada, la limpieza de IndexedDB sigue su curso.
+  }
+  kioskServices = null;
+}
+
 /* ------------------------------ Conectividad ------------------------------ */
 
 /** Estado de conexión actual según el navegador. */

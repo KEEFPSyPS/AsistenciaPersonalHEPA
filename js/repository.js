@@ -28,7 +28,23 @@ import {
 } from './paths.js';
 import { SYNC_STATUS } from './config.js';
 import { dayKeyOf } from './utils/format.js';
-import { createUuid, getPersonShortName, normalizeCode } from './utils/id.js';
+import { createUuid, normalizeCode } from './utils/id.js';
+import { chunk } from './utils/kioskIndexModel.js';
+import {
+  removePersonFromIndex,
+  updateKioskIndexTransactional,
+  upsertPersonInIndex,
+} from './admin/kioskIndexAdmin.js';
+
+/** Filas máximas que el panel escucha de una sola vez (un único valor). */
+export const MAX_ROWS = 1000;
+
+/**
+ * Operaciones por lote al borrar una persona con subcolecciones (A-028).
+ * Firestore admite 500 por lote; 400 deja margen para el documento de la
+ * persona y para el índice.
+ */
+export const PURGE_BATCH_SIZE = 400;
 
 /**
  * Firestore del KIOSCO y sus helpers (para escribir asistencias y leer
@@ -83,10 +99,12 @@ function toLog(snapshot) {
 
 /* ------------------------------- Personas ------------------------------- */
 
-/** Escucha en vivo la lista de personas (solo panel de administración). */
+/**
+ * Escucha en vivo la lista de personas (solo panel de administración).
+ */
 export async function subscribePeople(onData, onError) {
   const { db, collection, limit, onSnapshot, orderBy, query } = await adminFs();
-  const listQuery = query(collection(db, ...peoplePath()), orderBy('name'), limit(1000));
+  const listQuery = query(collection(db, ...peoplePath()), orderBy('name'), limit(MAX_ROWS));
   return onSnapshot(
     listQuery,
     (snapshot) => onData(snapshot.docs.map(toPerson)),
@@ -108,45 +126,19 @@ export async function getPersonByCode(code) {
   return snapshot.exists() ? toPerson(snapshot) : null;
 }
 
-/**
- * Escribe el índice mínimo del kiosco dentro de un lote existente.
- * Se llama en la MISMA operación que el cambio de persona para que el
- * kiosco pueda validar códigos sin conexión.
- * @param {object} batch lote de Firestore ya abierto
- * @param {Array<{code:string,name:string,active:boolean}>} people personas ya actualizadas
- */
-function queueKioskIndex(batch, helpers, people) {
-  const { db, doc, serverTimestamp } = helpers;
-  batch.set(doc(db, ...kioskIndexPath()), {
-    updatedAt: serverTimestamp(),
-    people,
-  });
-}
-
-/** Convierte una persona al formato mínimo del índice. */
-function toIndexEntry(person) {
-  return {
-    code: normalizeCode(person.code ?? person.id ?? ''),
-    name: getPersonShortName(person.name ?? ''),
-    active: person.active !== false,
-  };
-}
 
 /**
  * Crea una persona. El id del documento es el código normalizado, por lo
  * que un código repetido actualiza el documento existente en lugar de
  * duplicarlo (la validación de duplicados se hace antes en la interfaz).
  *
- * En la misma operación se actualiza `settings/kiosk_index` con la persona
- * añadida, para que el kiosco pueda validarla sin conexión.
+ * La persona y el índice del kiosco se escriben en la MISMA transacción, que
+ * RELEE el índice (A-006).
  */
 export async function createPerson(data) {
   const code = normalizeCode(data.code);
-  const helpers = await adminFs();
-  const { db, doc, serverTimestamp, writeBatch } = helpers;
-  const personRef = doc(db, ...personPath(code));
-  const batch = writeBatch(db);
-  batch.set(personRef, {
+  const { db, doc, setDoc, serverTimestamp } = await adminFs();
+  await setDoc(doc(db, ...personPath(code)), {
     code,
     name: data.name,
     role: data.role,
@@ -154,59 +146,57 @@ export async function createPerson(data) {
     photoUrl: data.photoUrl ?? '',
     createdAt: serverTimestamp(),
   });
-  const index = (await readKioskIndex())?.people ?? [];
-  const nextIndex = [...index.filter((entry) => entry.code !== code), toIndexEntry({
-    code,
-    name: data.name,
-    active: data.active !== false,
-  })];
-  queueKioskIndex(batch, helpers, nextIndex);
-  await batch.commit();
+  // El índice se actualiza en su propia transacción, que RELEE lo que hay en
+  // el servidor: así no se pisa lo que haya escrito otro administrador.
+  await upsertPersonInIndex({ code, name: data.name, active: data.active !== false });
   return code;
 }
 
-/** Actualiza los datos básicos de una persona y el índice del kiosco. */
+/** Actualiza los datos básicos de una persona y el índice (transacción). */
 export async function updatePerson(code, data) {
   const normalized = normalizeCode(code);
-  const helpers = await adminFs();
-  const { db, doc, writeBatch } = helpers;
-  const batch = writeBatch(db);
-  batch.update(doc(db, ...personPath(normalized)), {
+  const { db, doc, updateDoc } = await adminFs();
+  await updateDoc(doc(db, ...personPath(normalized)), {
     code: normalized,
     name: data.name,
     role: data.role,
     active: data.active !== false,
     photoUrl: data.photoUrl ?? '',
   });
-  const index = (await readKioskIndex())?.people ?? [];
-  const nextIndex = [...index.filter((entry) => entry.code !== normalized), toIndexEntry({
-    code: normalized,
-    name: data.name,
-    active: data.active !== false,
-  })];
-  queueKioskIndex(batch, helpers, nextIndex);
-  await batch.commit();
+  await upsertPersonInIndex({ code: normalized, name: data.name, active: data.active !== false });
 }
 
 /**
- * Elimina una persona junto con sus permisos e incapacidades, y la quita
- * del índice del kiosco en la misma operación.
+ * Elimina una persona, sus subcolecciones y su entrada del índice (A-028).
+ *
+ * Firestore limita a 500 operaciones por lote: las subcolecciones se borran
+ * en lotes de 400 (`PURGE_BATCH_SIZE`) y el documento de la persona + el
+ * índice se escriben en la transacción final. Así una persona con cientos
+ * de permisos o incapacidades se borra completa y sin errores a medias.
+ *
+ * @returns {Promise<{deletedRecords: number, batches: number}>}
  */
 export async function deletePerson(code) {
   const normalized = normalizeCode(code);
-  const helpers = await adminFs();
-  const { db, collection, doc, getDocs, writeBatch } = helpers;
+  const { db, collection, doc, deleteDoc, getDocs, writeBatch } = await adminFs();
+
   const [permits, leaves] = await Promise.all([
     getDocs(collection(db, ...permitsPath(normalized))),
     getDocs(collection(db, ...leavesPath(normalized))),
   ]);
-  const batch = writeBatch(db);
-  permits.docs.forEach((item) => batch.delete(item.ref));
-  leaves.docs.forEach((item) => batch.delete(item.ref));
-  batch.delete(doc(db, ...personPath(normalized)));
-  const index = (await readKioskIndex())?.people ?? [];
-  queueKioskIndex(batch, helpers, index.filter((entry) => entry.code !== normalized));
-  await batch.commit();
+  const refs = [...permits.docs.map((item) => item.ref), ...leaves.docs.map((item) => item.ref)];
+
+  const batches = chunk(refs, PURGE_BATCH_SIZE);
+  for (const group of batches) {
+    const batch = writeBatch(db);
+    group.forEach((reference) => batch.delete(reference));
+    await batch.commit();
+  }
+
+  await deleteDoc(doc(db, ...personPath(normalized)));
+  await removePersonFromIndex(normalized);
+
+  return { deletedRecords: refs.length, batches: batches.length + 1 };
 }
 
 /* --------------------------- Permisos / incapacidades --------------------------- */
@@ -270,7 +260,7 @@ export async function deleteLeave(code, leaveId) {
 /* ------------------------------ Asistencias ------------------------------ */
 
 /** Escucha los registros de asistencia más recientes (solo administración). */
-export async function subscribeLogs(onData, onError, maxRows = 1000) {
+export async function subscribeLogs(onData, onError, maxRows = MAX_ROWS) {
   const { db, collection, limit, onSnapshot, orderBy, query } = await adminFs();
   const logsQuery = query(collection(db, ...logsPath()), orderBy('clientTs', 'desc'), limit(maxRows));
   return onSnapshot(

@@ -18,7 +18,7 @@
  *    código de error (nunca se pierde en silencio).
  */
 import { ACTIONS, MANUAL_ENTRY, ORIGINS, SYNC_STATUS, TIME_ZONE } from './config.js';
-import { createLog, getPersonByCode } from './repository.js';
+import { createLog, getPersonByCode, logExistsOnServer, retryLog } from './repository.js';
 import { state } from './state.js';
 import { dayKeyOf, secondsBetween } from './utils/format.js';
 import { createUuid, isValidCode, normalizeCode } from './utils/id.js';
@@ -32,7 +32,15 @@ import {
   rememberCheck as persistCheck,
 } from './offline/counters.js';
 import { findInIndex, hasLocalIndex } from './offline/kioskIndex.js';
-import { SEND_STATE, addEntry, markRejected, markSynced } from './offline/ledger.js';
+import {
+  SEND_STATE,
+  addEntry,
+  canRetry,
+  markRejected,
+  markRetrying,
+  markSynced,
+  readLedger,
+} from './offline/ledger.js';
 
 /** Estados posibles de una operación de registro. */
 export const RESULT = Object.freeze({
@@ -49,7 +57,12 @@ export const RESULT = Object.freeze({
   OFFLINE_UNKNOWN: 'offline-unknown',
   NOT_CONFIGURED: 'not-configured',
   SAVE_FAILED: 'save-failed',
+  /** A-027: el servidor respondió sin cuota; queda guardado y pendiente. */
+  SERVER_BUSY: 'server-busy',
 });
+
+/** Espera máxima (ms) a la confirmación del servidor con conexión (A-027). */
+export const SERVER_CONFIRM_WAIT_MS = 2500;
 
 /** Dependencias por defecto (producción). */
 const defaultDeps = {
@@ -59,6 +72,9 @@ const defaultDeps = {
   isOnline,
   findInIndex,
   hasLocalIndex,
+  /** Se usa en el reintento manual de un rechazado (A-012). */
+  logExistsOnServer,
+  retryLog,
 };
 
 let deps = { ...defaultDeps };
@@ -191,7 +207,67 @@ export async function validarCodigo(rawCode) {
 
 
 
-/* --------------------------------- Registro --------------------------------- */
+/**
+ * Reintenta el envío de un registro RECHAZADO (A-012).
+ *
+ * Reglas del reintento:
+ *  1. Solo con red y solo para rechazos reintentables (cuota, conexión o
+ *     «no confirmado»); un rechazo de las reglas no se resuelve reintentando.
+ *  2. Se comprueba en el SERVIDOR (`logExistsOnServer`) que el documento no
+ *     existe: si ya llegó (por ejemplo, la confirmación se perdió), se marca
+ *     como sincronizado y no se reescribe nada.
+ *  3. Se reenvía con el MISMO id, así que es idempotente.
+ *
+ * @param {string} logId id del registro (UUID)
+ * @param {{retryLog?: Function, logExistsOnServer?: Function, readLedger?: Function}} [overrides]
+ * @returns {Promise<{ok: boolean, code: string, alreadySynced?: boolean}>}
+ */
+export async function reintentarRechazado(logId, overrides = {}) {
+  const entry = (overrides.readLedger ? overrides.readLedger() : readLedger()).find((item) => item.id === logId);
+  if (!entry) return result(RESULT.NOT_FOUND, false);
+  if (entry.state !== SEND_STATE.REJECTED) return result(RESULT.SAVE_FAILED, false);
+  if (!canRetry(entry)) {
+    // Rechazo definitivo (reglas): no se reintenta desde aquí.
+    return result(RESULT.SAVE_FAILED, false);
+  }
+  if (!deps.isOnline()) {
+    return result(RESULT.QUEUED, false);
+  }
+
+  const existsOnServer = overrides.logExistsOnServer ?? deps.logExistsOnServer;
+  const resend = overrides.retryLog ?? deps.retryLog;
+
+  let exists;
+  try {
+    exists = await existsOnServer(logId);
+  } catch {
+    // Sin red o sin permiso de lectura: se deja como está para otro momento.
+    return result(RESULT.SAVE_FAILED, false);
+  }
+  if (exists) {
+    markSynced(logId);
+    return result(RESULT.OK, true, { alreadySynced: true });
+  }
+
+  markRetrying(logId);
+  try {
+    await resend(logId, {
+      personId: entry.personId,
+      personName: entry.personName,
+      personRole: entry.personRole ?? '',
+      action: entry.action,
+      origin: entry.origin,
+      clientTs: entry.clientTs,
+      dayKey: entry.dayKey ?? dayKeyOf(entry.clientTs),
+      deviceId: entry.deviceId,
+    });
+    markSynced(logId);
+    return result(RESULT.OK, true);
+  } catch (error) {
+    markRejected(logId, error?.code ?? 'unknown');
+    return result(RESULT.SAVE_FAILED, false, { error });
+  }
+}
 
 /**
  * Registra un check de asistencia. ÚNICA ruta de escritura del kiosco.
@@ -264,9 +340,36 @@ export async function registrarAsistencia({ code = '', action, origin = ORIGINS.
   }
 
   // La confirmación del servidor se observa aparte: nunca bloquea la interfaz.
+  let serverSettled = null;
   Promise.resolve(created?.promise ?? created)
-    .then(() => markSynced(logId))
-    .catch((error) => markRejected(logId, error?.code ?? 'unknown'));
+    .then(() => {
+      serverSettled = { ok: true };
+      markSynced(logId);
+    })
+    .catch((error) => {
+      serverSettled = { ok: false, code: error?.code ?? 'unknown' };
+      markRejected(logId, error?.code ?? 'unknown');
+    });
+
+  // A-027: con conexión, se espera un instante a la confirmación del servidor.
+  // Si responde «sin cuota» (resource-exhausted) la interfaz NO debe decir
+  // «Registrado» como si todo estuviera sincronizado: el registro está
+  // guardado en el dispositivo y pendiente de enviar.
+  if (online) {
+    await Promise.race([
+      Promise.resolve(created?.promise ?? created).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, SERVER_CONFIRM_WAIT_MS)),
+    ]);
+    if (serverSettled && !serverSettled.ok && serverSettled.code === 'resource-exhausted') {
+      return result(RESULT.SERVER_BUSY, true, {
+        person: target,
+        action: ACTIONS[action],
+        logId,
+        queued: true,
+        errorCode: serverSettled.code,
+      });
+    }
+  }
 
   return result(online ? RESULT.CREATED : RESULT.QUEUED, true, {
     person: target,

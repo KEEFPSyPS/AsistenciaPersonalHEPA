@@ -18,9 +18,17 @@ let waitingForIdle = false;
 /** Indica si hay una versión nueva esperando. */
 let updateAvailable = false;
 
+/** Versión nueva anunciada por el service worker (si el build la conoce). */
+let nextVersion = '';
+
 /** ¿Hay una actualización esperando? */
 export function hasUpdate() {
   return updateAvailable;
+}
+
+/** Versión de la actualización pendiente (cadena vacía si no se sabe). */
+export function pendingUpdateVersion() {
+  return nextVersion;
 }
 
 /**
@@ -57,16 +65,17 @@ export function retryPendingUpdate() {
 
 /**
  * Registra el service worker.
- * @param {{onUpdateAvailable: () => void}} handlers
+ * @param {{onUpdateAvailable?: (version: string) => void, version?: string}} handlers
  */
-export function initServiceWorker({ onUpdateAvailable } = {}) {
+export function initServiceWorker({ onUpdateAvailable, version = '' } = {}) {
   if (!('serviceWorker' in navigator)) return;
 
   updateServiceWorker = registerSW({
     immediate: true,
     onNeedRefresh() {
       updateAvailable = true;
-      onUpdateAvailable?.();
+      nextVersion = version;
+      onUpdateAvailable?.(version);
     },
     onOfflineReady() {
       console.info('[PWA] La aplicación está lista para funcionar sin conexión.');

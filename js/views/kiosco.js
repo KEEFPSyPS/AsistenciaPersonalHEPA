@@ -20,7 +20,12 @@ import { icon } from '../ui/icons.js';
 import { avatarMarkup } from '../ui/render.js';
 import { isOnline } from '../firebase.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
-import { clearLocalIndex } from '../offline/kioskIndex.js';
+import {
+  CLOCK_RECHECK_MS,
+  checkClock,
+  evaluateClockOffset,
+  lastClockCheck,
+} from '../offline/timeSync.js';
 import {
   cameraConstraintChain,
   cameraErrorMessage,
@@ -31,7 +36,7 @@ import {
   listCameras,
   saveCameraId,
 } from '../pwa/camera.js';
-import { hasUpdate, applyUpdate, setUpdateGuard } from '../pwa/register-sw.js';
+import { hasUpdate, applyUpdate, setUpdateGuard, pendingUpdateVersion } from '../pwa/register-sw.js';
 
 /** Estado interno de la vista. */
 const view = {
@@ -113,11 +118,16 @@ export function renderConnectionStatus() {
  */
 export function renderDeviceState(configured) {
   setHidden('device-unconfigured', configured);
+  // El aviso de reloj solo tiene sentido con el dispositivo configurado.
+  const clockBlocked = configured
+    ? Boolean(evaluateClockOffset(lastClockCheck()?.offsetMs ?? null).blocked)
+    : false;
   const grid = byId('action-grid');
   if (grid) {
     grid.querySelectorAll('[data-check]').forEach((button) => {
-      button.disabled = !configured;
-      button.setAttribute('aria-disabled', String(!configured));
+      const disabled = !configured || clockBlocked;
+      button.disabled = disabled;
+      button.setAttribute('aria-disabled', String(disabled));
     });
     setHidden(grid, !configured);
   }
@@ -134,10 +144,74 @@ export function renderDeviceState(configured) {
 function clearTimers() {
   clearTimeout(view.timers.feedback);
   clearTimeout(view.timers.idle);
+  clearTimeout(view.timers.clock);
   clearInterval(view.timers.lockout);
   view.timers.feedback = null;
   view.timers.idle = null;
+  view.timers.clock = null;
   view.timers.lockout = null;
+}
+
+/**
+ * Aviso de reloj desfasado (A-016).
+ *
+ * Se comprueba al arrancar, al recuperar la red y cada 5 minutos. Con red se
+ * compara con la cabecera `Date` del servidor; sin red se usa el último desfase
+ * conocido. Mientras el desfase supere 2 minutos, el check queda bloqueado y
+ * se muestra el aviso en pantalla (nunca un mensaje con datos).
+ */
+export async function refreshClockStatus() {
+  const result = await checkClock();
+  renderClockWarning(result);
+  return result;
+}
+
+/**
+ * Muestra u oculta el aviso de reloj y bloquea los checks si hace falta.
+ *
+ * @param {object} check resultado de `checkClock`
+ * @param {{configured?: boolean}} [options] estado del dispositivo: si no está
+ *   configurado los botones ya están deshabilitados y no se tocan
+ */
+export function renderClockWarning(check = lastClockCheck(), { configured = true } = {}) {
+  const banner = byId('clock-warning');
+  const blocked = Boolean(check?.blocked);
+  if (banner) {
+    setHidden(banner, !blocked);
+    const text = banner.querySelector('span');
+    if (text) setText(text, `${MESSAGES.clockOutOfSync} (desfase de ${formatOffset(check?.offsetMs)}).`);
+  }
+  const grid = byId('action-grid');
+  grid?.classList.toggle('is-blocked', blocked);
+  if (configured) {
+    document.querySelectorAll('[data-check]').forEach((button) => {
+      button.disabled = blocked;
+      button.setAttribute('aria-disabled', String(blocked));
+    });
+  }
+  return blocked;
+}
+
+/** Desfase legible: «+3 min», «−1 min». */
+export function formatOffset(offsetMs) {
+  if (!Number.isFinite(offsetMs)) return '—';
+  const minutes = Math.round(Math.abs(offsetMs) / 60000);
+  const sign = offsetMs >= 0 ? '+' : '−';
+  return `${sign}${minutes} min`;
+}
+
+/** ¿El reloj permite registrar en este momento? */
+export function clockAllowsCheck() {
+  return !evaluateClockOffset(lastClockCheck()?.offsetMs ?? null).blocked;
+}
+
+/** Programa la siguiente comprobación de reloj. */
+function scheduleClockCheck() {
+  clearTimeout(view.timers.clock);
+  view.timers.clock = setTimeout(() => {
+    void refreshClockStatus();
+    scheduleClockCheck();
+  }, CLOCK_RECHECK_MS);
 }
 
 /**
@@ -158,6 +232,7 @@ export async function resetKiosco({ keepAction = false } = {}) {
     ? 'Escanea tu QR o teclea tu código'
     : 'Selecciona el tipo de check para comenzar');
   showFace('actions');
+  if (keepAction) scheduleIdleReset();
 }
 
 /** Reinicia por inactividad (15 s por defecto). */
@@ -167,6 +242,20 @@ function scheduleIdleReset() {
   view.timers.idle = setTimeout(() => {
     void resetKiosco();
   }, MANUAL_ENTRY.idleResetSeconds * 1000);
+}
+
+/**
+ * Vuelve a primer plano (A-017).
+ *
+ * - Reanuda la cuenta de inactividad y la comprobación de reloj.
+ * - Limpia el kiosco: si la pantalla estuvo apagada con un código tecleado o
+ *   un nombre en pantalla, nadie debe encontrarlo así al volver.
+ */
+export async function resumeFromBackground() {
+  await refreshClockStatus();
+  scheduleClockCheck();
+  await resetKiosco();
+  scheduleIdleReset();
 }
 
 
@@ -490,6 +579,14 @@ function messageForOutcome(outcome) {
 /** Registra el check confirmado por la persona. */
 async function confirmCheck() {
   if (!view.person || !view.action) return;
+  // A-016: segunda barrera, por si el aviso llegó mientras la persona
+  // confirmaba. Nunca se registra con un reloj desfasado.
+  if (clockAllowsCheck() === false) {
+    playTone([320, 220], 0.16);
+    vibrate([80, 40, 80]);
+    renderFeedback({ tone: 'error', title: MESSAGES.clockOutOfSync, subtitle: '', action: null });
+    return;
+  }
   const outcome = await registrarAsistencia({
     code: view.person.code,
     action: view.action,
@@ -500,15 +597,26 @@ async function confirmCheck() {
   if (outcome.ok) {
     playTone([880, 1320], 0.12);
     vibrate([60, 40, 60]);
+    const shortName = getPersonShortName(outcome.person.name);
+    // A-027: si el servidor no confirmó por falta de cuota, NO se dice
+    // «Registrado» como si todo estuviera sincronizado.
+    const serverBusy = outcome.code === RESULT.SERVER_BUSY;
     renderFeedback({
-      tone: 'success',
-      title: outcome.action.toast,
-      subtitle: outcome.queued
-        ? `${getPersonShortName(outcome.person.name)} · se enviará al reconectar`
-        : getPersonShortName(outcome.person.name),
-      action: view.action,
+      tone: serverBusy ? 'warning' : 'success',
+      title: serverBusy ? 'Guardado en este dispositivo' : outcome.action.toast,
+      subtitle: serverBusy
+        ? `${shortName} · pendiente de enviar: el servidor no tiene cuota ahora mismo`
+        : outcome.queued
+          ? `${shortName} · se enviará al reconectar`
+          : shortName,
+      action: serverBusy ? null : view.action,
     });
     renderConnectionStatus();
+    if (serverBusy) {
+      showToast(MESSAGES.serverBusy, 'warning');
+      // La caché local del kiosco registrará igualmente los siguientes checks.
+      await syncNow().catch(() => {});
+    }
     return;
   }
 
@@ -562,6 +670,11 @@ function vibrate(pattern) {
 /** Selecciona un check y abre el escáner. */
 async function selectAction(actionId) {
   if (!ACTIONS[actionId]) return;
+  // A-016: con el reloj desfasado no se permite registrar.
+  if (clockAllowsCheck() === false) {
+    showToast(MESSAGES.clockOutOfSync, 'warning');
+    return;
+  }
   if (view.action === actionId) {
     await resetKiosco();
     return;
@@ -639,8 +752,8 @@ export function initKiosco(handlers = {}) {
         await openKeypad();
         break;
       case 'go-login':
-        // Al entrar como administrador se descarta el índice local del kiosco.
-        clearLocalIndex();
+        // Entrar al panel NO borra el índice del kiosco (A-004): la tablet
+        // debe seguir pudiendo fichar sin red cuando se salga del panel.
         await resetKiosco();
         handlers.onGoLogin?.();
         break;
@@ -722,6 +835,22 @@ export function initKiosco(handlers = {}) {
   // Reanuda la cuenta de inactividad con cualquier toque.
   root.addEventListener('pointerdown', () => scheduleIdleReset());
   scheduleIdleReset();
+
+  // A-016: comprobación de reloj al arrancar y periódica (5 min).
+  void refreshClockStatus().then(() => scheduleClockCheck());
+
+  // A-017: al volver del segundo plano se limpia el kiosco y se reanuda la
+  // sincronización de lo que se haya registrado con la pantalla apagada.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      scheduleIdleReset();
+      void refreshClockStatus();
+    } else {
+      // En segundo plano no hay que vigilar el reloj ni dejar datos en pantalla.
+      clearTimeout(view.timers.clock);
+      void resetKiosco();
+    }
+  });
 }
 
 /** Envía el código tecleado a validación. */
@@ -775,9 +904,16 @@ export function canApplyUpdate() {
   return idle;
 }
 
-/** Muestra u oculta el aviso de nueva versión. */
+/** Muestra u oculta el aviso de nueva versión (con la versión, si se conoce). */
 export function showUpdateBanner(visible) {
   setHidden('version-banner', !visible);
+  const label = byId('version-banner-text');
+  const version = pendingUpdateVersion();
+  if (label) {
+    setText(label, version
+      ? `Hay una nueva versión disponible (${version}).`
+      : 'Hay una nueva versión disponible.');
+  }
 }
 
 /** Aplica la actualización pendiente respetando el estado del kiosco. */

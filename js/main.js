@@ -7,7 +7,7 @@
  *     permisos e incapacidades).
  *  4. Delega los clics del panel de administración.
  */
-import { ACTIONS, ROLES, STORAGE_KEYS, validateConfig } from './config.js';
+import { ACTIONS, APP_VERSION, ROLES, SESSION, STORAGE_KEYS, validateConfig } from './config.js';
 /*
  * El SDK de Firebase (Auth + Firestore, ~700 KB) se carga de forma DIFERIDA.
  *
@@ -52,7 +52,7 @@ import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
 import { byId, setHidden, setText } from './utils/dom.js';
-import { initKiosco, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
+import { initKiosco, renderConnectionStatus, renderDeviceState, resetKiosco, resumeFromBackground, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser, renderLoginState } from './views/login.js';
 import {
   applyFilters,
@@ -61,6 +61,7 @@ import {
   renderFilterChips,
   renderLogs,
   renderQueue,
+  retryRejectedLog,
   switchAdminTab,
   syncFromAdmin,
 } from './views/admin.js';
@@ -73,8 +74,13 @@ import {
   exportVisibleLogsToPdf,
   shareVisibleLogs,
 } from './views/reportes.js';
-import { clearLocalIndex, writeLocalIndex } from './offline/kioskIndex.js';
+import { writeLocalIndex } from './offline/kioskIndex.js';
 import { onQueueChange, startSyncLoop, stopSyncLoop, syncNow } from './offline/sync.js';
+import { createIdleLogout } from './ui/idleLogout.js';
+import { installGlobalErrorHandlers } from './ui/errors.js';
+import { hasUnsavedFormData, RELOAD_CONFIRM_MESSAGE } from './ui/forms.js';
+import { acquirePrimaryTab, SECONDARY_TAB_MESSAGE } from './pwa/singleTab.js';
+import { applyUpdate, retryPendingUpdate } from './pwa/register-sw.js';
 import { initServiceWorker, requestPersistentStorage } from './pwa/register-sw.js';
 import { initInstallPrompt, promptInstall } from './pwa/install.js';
 import { enableWakeLock } from './pwa/wakelock.js';
@@ -130,10 +136,22 @@ let authApi = null;
 
 let permitsUnsubscribers = [];
 
-/** Vuelve a suscribir permisos e incapacidades de cada persona conocida. */
-async function refreshPermitsSubscriptions() {
+/**
+ * Cancela las suscripciones de permisos e incapacidades (A-024).
+ *
+ * El supervisor abre una suscripción POR PERSONA. Antes se suscribían nada
+ * más cargar la lista de personas y no se cancelaban al cambiar de pestaña:
+ * con 200 personas eran 400 listeners vivos (y lecturas) aunque nadie mirara
+ * la pestaña de registros.
+ */
+export function stopPermitSubscriptions() {
   permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
   permitsUnsubscribers = [];
+}
+
+/** Vuelve a suscribir permisos e incapacidades de cada persona conocida. */
+async function refreshPermitsSubscriptions() {
+  stopPermitSubscriptions();
   // El supervisor no puede leer incapacidades: solo se suscriben como admin.
   const canSeeLeaves = authApi.isAdmin();
   for (const person of state.people) {
@@ -152,6 +170,19 @@ async function refreshPermitsSubscriptions() {
   }
 }
 
+/**
+ * Activa o desactiva las suscripciones de permisos según la pestaña visible
+ * (A-024). Solo el panel de administración con sesión las necesita.
+ * @param {boolean} active
+ */
+export async function setPermitsSubscriptionsActive(active) {
+  if (!active) {
+    stopPermitSubscriptions();
+    return;
+  }
+  if (authApi?.hasAdminSession?.()) await refreshPermitsSubscriptions();
+}
+
 function subscribeAll() {
   const peoplePromise = repo.subscribePeople(
     (people) => {
@@ -159,7 +190,9 @@ function subscribeAll() {
       renderPeople();
       renderLogs();
       renderRecords();
-      void refreshPermitsSubscriptions();
+      // A-024: los permisos solo se escuchan mientras la pestaña de registros
+      // está abierta (lo decide `switchAdminTab`).
+      if (state.permitsTabOpen) void refreshPermitsSubscriptions();
     },
     () => showToast('No se pudo cargar el personal.', 'error'),
   );
@@ -215,6 +248,65 @@ function applyRoleToUi(session) {
 }
 
 /* ------------------------------ Panel admin ------------------------------ */
+
+/**
+ * Cierre de la sesión del panel (A-004).
+ *
+ * Lo que SÍ hace:
+ *   - cancela las suscripciones de permisos y de Firestore del panel,
+ *   - VACÍA los contenedores del panel (registros, personas, registros de
+ *     personal, cola, filtros y campos de acceso), para que no queden nombres
+ *     ni códigos en el DOM de una tablet compartida,
+ *   - cierra la sesión de administración y destruye su instancia de Firebase.
+ *
+ * Lo que NO hace (esto era el defecto): no toca el índice local del kiosco,
+ * no detiene la sincronización de pendientes y no cierra la sesión del
+ * dispositivo. Eso solo ocurre al desvincular la tablet.
+ */
+export async function closeAdminSession() {
+  state.permitsTabOpen = false;
+  stopPermitSubscriptions();
+  clearSubscriptions();
+  clearAdminPanelDom();
+  await authApi.logoutAdmin();
+  showView(VIEWS.KIOSCO);
+}
+
+/**
+ * Vacía el contenido del panel de administración.
+ * @param {Document} [doc]
+ */
+export function clearAdminPanelDom(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return;
+  const clear = (id, html = '') => {
+    const element = doc.getElementById(id);
+    if (element) element.innerHTML = html;
+  };
+  clear('logs-container', '<li class="list-placeholder">Cargando registros…</li>');
+  clear('people-container', '<p class="list-placeholder">Cargando personal…</p>');
+  clear('records-permits-list');
+  clear('records-leaves-list');
+  clear('queue-list');
+  clear('queue-summary', '—');
+  clear('admin-user', '—');
+  clear('admin-role', '—');
+  ['filter-text', 'filter-date-start', 'filter-date-end'].forEach((id) => {
+    const input = doc.getElementById(id);
+    if (input) input.value = '';
+  });
+  doc.querySelectorAll('#view-admin input:not([type="checkbox"]):not([type="radio"])').forEach((input) => {
+    input.value = '';
+  });
+  const chips = doc.getElementById('filter-chips');
+  if (chips) chips.innerHTML = '';
+  // Los datos del panel tampoco siguen en memoria.
+  state.people = [];
+  state.logs = [];
+  state.filteredLogs = null;
+  state.corrections = new Map();
+  state.permitsByPerson = new Map();
+  state.leavesByPerson = new Map();
+}
 
 /**
  * Anula un registro de asistencia con motivo (los registros son inmutables).
@@ -286,20 +378,21 @@ function initAdminPanel() {
     if (!target) return;
 
     if (target.dataset.tab) {
-      switchAdminTab(target.dataset.tab);
+      switchAdminTab(target.dataset.tab, {
+        onPermitsTabChange: (open) => {
+          state.permitsTabOpen = open;
+          void setPermitsSubscriptionsActive(open);
+        },
+      });
       return;
     }
 
     switch (target.dataset.action) {
       case 'logout':
-        permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
-        clearSubscriptions();
-        // Índice del kiosco: se borra al cerrar sesión en este dispositivo.
-        clearLocalIndex();
-        stopSyncLoop();
-        // Termina Firestore de admin y limpia datos locales de administración.
-        await authApi.logoutAdmin();
-        showView(VIEWS.KIOSCO);
+        // Cerrar la sesión del panel NO toca nada del kiosco (A-004): no se
+        // borra el índice local ni se detiene la sincronización. Eso solo
+        // ocurre al DESVINCULAR el dispositivo.
+        await closeAdminSession();
         showToast('Sesión cerrada', 'info');
         break;
       case 'toggle-theme':
@@ -340,6 +433,14 @@ function initAdminPanel() {
       case 'sync-now-admin':
         await syncFromAdmin();
         break;
+      case 'retry-rejected':
+        // A-012: reintento con verificación en el servidor (solo admin).
+        if (!authApi.isAdmin()) {
+          showToast('Solo un administrador puede reintentar envíos.', 'error');
+          break;
+        }
+        await retryRejectedLog(target.dataset.id);
+        break;
       case 'close-modal':
         ['modal-qr', 'modal-person', 'modal-record'].forEach((id) => byId(id)?.classList.remove('is-open'));
         break;
@@ -347,6 +448,46 @@ function initAdminPanel() {
         break;
     }
   });
+}
+
+/* --------------------------- Aviso de pestaña duplicada --------------------------- */
+
+/** Muestra u oculta el aviso de pestaña duplicada (A-005). */
+function renderSingleTabBlock(blocked) {
+  const view = byId('view-kiosco');
+  if (view) view.classList.toggle('is-secondary-tab', blocked);
+  setHidden('single-tab-warning', !blocked);
+  setText('single-tab-warning-text', blocked ? SECONDARY_TAB_MESSAGE : '');
+  const grid = byId('action-grid');
+  if (grid) {
+    grid.querySelectorAll('[data-check]').forEach((button) => {
+      button.disabled = blocked;
+      button.setAttribute('aria-disabled', String(blocked));
+    });
+  }
+  ['manual-entry-form', 'sync-now'].forEach((id) => {
+    const element = byId(id);
+    if (!element) return;
+    element.toggleAttribute('inert', blocked);
+    if (blocked) element.setAttribute('aria-disabled', 'true');
+    else element.removeAttribute('aria-disabled');
+  });
+}
+
+/**
+ * Aplica una actualización pedida por el usuario (A-043).
+ * Si hay un formulario con datos, se pide confirmación antes de recargar.
+ */
+async function applyUpdateWithConfirmation() {
+  if (hasUnsavedFormData()) {
+    const accepted = await confirmAction({
+      title: 'Actualizar la aplicación',
+      message: RELOAD_CONFIRM_MESSAGE,
+      acceptLabel: 'Actualizar de todas formas',
+    });
+    if (!accepted) return false;
+  }
+  return applyUpdate(true);
 }
 
 /* ------------------------------ Arranque ------------------------------ */
@@ -406,6 +547,8 @@ async function bootstrap() {
   // Firestore, el índice del kiosco y el registro de envíos.
   void requestPersistentStorage();
   initServiceWorker({
+    // A-043: el aviso incluye la versión nueva, que viene del build.
+    version: APP_VERSION,
     onUpdateAvailable: () => {
       showUpdateBanner(true);
       showToast('Hay una nueva versión disponible.', 'info');
@@ -420,9 +563,42 @@ async function bootstrap() {
     },
   });
 
-  // La tablet del kiosco debe permanecer encendida; si el navegador no
-  // soporta la API, falla en silencio.
-  void enableWakeLock();
+  /* --------------------- Errores globales y sesión (A-015, A-004) --------------------- */
+  // Ningún error no capturado se muestra crudo: siempre un aviso genérico.
+  installGlobalErrorHandlers({
+    onError: (message) => showToast(message, 'error'),
+    onReloadHint: () => showToast('Hay una versión nueva. Recarga la página sin cerrar sesión.', 'info'),
+  });
+
+  const idleLogout = createIdleLogout({
+    idleMinutes: SESSION.idleLogoutMinutes,
+    warningSeconds: SESSION.warningSeconds,
+    onWarn: () => {
+      showToast(
+        `Se cerrará la sesión por inactividad. Pulsa "Seguir" para continuar (${SESSION.warningSeconds} s).`,
+        'warning',
+      );
+      setHidden('session-warning', false);
+    },
+    onTick: (seconds) => setText('session-warning-count', `${seconds} s`),
+    onExpire: async () => {
+      setHidden('session-warning', true);
+      if (authApi.hasAdminSession()) {
+        await closeAdminSession();
+        showToast('Sesión cerrada por inactividad', 'info');
+      }
+    },
+  });
+  // El contador se reinicia SOLO con el teclado.
+  window.addEventListener('keydown', () => idleLogout.onKeydown());
+  byId('session-continue')?.addEventListener('click', () => {
+    setHidden('session-warning', true);
+    idleLogout.continueSession();
+  });
+  onViewChange((view) => {
+    if (view === VIEWS.ADMIN) idleLogout.start();
+    else idleLogout.stop();
+  });
 
   initKiosco({
     onGoLogin: () => showView(VIEWS.LOGIN),
@@ -438,6 +614,9 @@ async function bootstrap() {
       const active = await toggleFullscreen();
       showToast(active ? 'Pantalla completa activada' : 'Pantalla completa desactivada', 'info');
     },
+    // A-043: aplicar una actualización desde el kiosco pide confirmación si
+    // hay un formulario con datos y después reintenta el envío pendiente.
+    onApplyUpdate: applyUpdateWithConfirmation,
   });
   switchAdminTab('logs');
   initPeople();
@@ -451,6 +630,8 @@ async function bootstrap() {
       renderRecords();
       renderQueue();
     }
+    // A-005: el aviso de pestaña duplicada solo pertenece al kiosco.
+    if (view === VIEWS.KIOSCO) renderSingleTabBlock(document.documentElement.dataset.tabRole === 'secondary');
     // La administración carga su SDK solo al abrir la pantalla de acceso.
     if (view === VIEWS.LOGIN || view === VIEWS.ADMIN) {
       void authApi.initAdminSession();
@@ -477,6 +658,44 @@ async function bootstrap() {
   });
 
   startSyncLoop();
+
+  /* ------------------ Segundo plano (A-017) y foco del kiosco ------------------ */
+  // Con la pestaña en segundo plano se pausa el ciclo de sincronización, se
+  // detiene el kiosco y, al volver, se reanuda todo y se reintenta el envío.
+  const { pauseSyncLoop, resumeSyncLoop } = await import('./offline/sync.js');
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      pauseSyncLoop();
+      void resetKiosco();
+    } else {
+      void resumeSyncLoop();
+      void resumeFromBackground();
+      void retryPendingUpdate();
+    }
+  });
+
+  /* ------------------------- Una sola pestaña (A-005) ------------------------- */
+  void acquirePrimaryTab().then((role) => {
+    // Se anota el rol para diagnóstico (pantalla de soporte) y para las
+    // pruebas de navegador: no lleva ningún dato personal.
+    document.documentElement.dataset.tabRole = role;
+    if (role === 'secondary') {
+      // La pestaña secundaria enseña el aviso SIEMPRE al arrancar, sin esperar
+      // a otros avisos de vista: es lo primero que debe ver el usuario.
+      document.documentElement.classList.add('is-secondary-tab');
+      renderSingleTabBlock(true);
+      showToast(SECONDARY_TAB_MESSAGE, 'warning');
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        void acquirePrimaryTab().then((next) => {
+          if (next === 'primary') {
+            renderSingleTabBlock(false);
+            showToast('Esta pestaña ya es la activa. Recarga para actualizar los datos.', 'info');
+          }
+        });
+      });
+    }
+  });
 
   authApi.onSessionChange((session) => {
     renderAdminUser(session.adminUser);
@@ -507,6 +726,7 @@ async function bootstrap() {
   // Índice del kiosco: se intenta al arrancar (si hay red) para poder
   // validar códigos después sin conexión.
   void refreshKioskIndex();
+  // Con el dispositivo desvinculado se empieza de cero (A-008).
   renderConnectionStatus();
 
   window.addEventListener('pagehide', () => {
@@ -526,6 +746,8 @@ async function refreshKioskIndex() {
     const index = await repo.readKioskIndex();
     if (index && Array.isArray(index.people)) {
       writeLocalIndex({ updatedAt: index.updatedAt ?? Date.now(), people: index.people });
+      // El índice nuevo puede volver a habilitar el registro sin red.
+      renderDeviceState(authApi.isDeviceConfigured());
     }
   } catch {
     // Sin índice en el servidor (aún no se ha creado): se sigue con el local.

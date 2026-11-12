@@ -10,7 +10,7 @@
  * Si la sesión del kiosco se pierde, la app queda en estado "dispositivo sin
  * configurar" y el registro manual no se habilita hasta configurarla.
  */
-import { disposeAdminFirebase, getAdminFirebase, getKioskFirebase } from './firebase.js';
+import { disposeAdminFirebase, getAdminFirebase, getKioskFirebase, terminateKioskFirebase } from './firebase.js';
 import { MESSAGES, ROLES } from './config.js';
 
 let kioskUser = null;
@@ -170,6 +170,33 @@ export async function unconfigureDevice() {
     import('firebase/auth'),
   ]);
   await authModule.signOut(auth);
+}
+
+/**
+ * Desvincula el dispositivo y BORRA TODO lo local (A-008 / A-042).
+ *
+ * Orden deliberado:
+ *  1. `signOut` de la sesión de kiosco (no queda un token utilizable).
+ *  2. La caché persistente de Firestore se termina ANTES de borrar su
+ *     IndexedDB: si siguiera abierta, el navegador podría volver a escribirla.
+ *  3. Se borran claves `hepa.*`, `hepaAdmin.*`, `firebase:*`, las bases de
+ *     IndexedDB de Firebase y las cachés `firebase-*`.
+ *
+ * La sesión de administración (si la hubiera) se cierra primero, para que el
+ * panel no quede abierto sobre un dispositivo sin datos.
+ *
+ * @returns {Promise<{keys: string[], databases: string[], caches: string[]}>}
+ */
+export async function unlinkDevice() {
+  if (adminUser) {
+    await logoutAdmin().catch(() => {});
+  }
+  await unconfigureDevice().catch(() => {});
+  await terminateKioskFirebase();
+  const { purgeDeviceData } = await import('./offline/deviceReset.js');
+  kioskUser = null;
+  notify();
+  return purgeDeviceData();
 }
 
 /** Inicia sesión como administrador (independiente del kiosco). */

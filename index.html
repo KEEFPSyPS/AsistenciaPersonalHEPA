@@ -54,8 +54,24 @@
 
       <!-- Aviso de nueva versión: nunca recarga sola y respeta el registro en curso -->
       <div class="version-banner" id="version-banner" role="status" aria-live="polite" hidden>
-        <span>Hay una nueva versión disponible.</span>
+        <span id="version-banner-text">Hay una nueva versión disponible.</span>
         <button type="button" class="btn btn--primary btn--sm" data-action="new-version">Actualizar</button>
+      </div>
+
+      <!-- A-016: el reloj de la tablet no coincide con el servidor -->
+      <div class="version-banner version-banner--warning" id="clock-warning" role="alert" hidden>
+        <span>Revisa la fecha y hora de la tablet y vuelve a intentarlo.</span>
+      </div>
+
+      <!-- A-005: esta app ya está abierta en otra pestaña del mismo dispositivo -->
+      <div class="version-banner version-banner--warning" id="single-tab-warning" role="alert" hidden>
+        <span id="single-tab-warning-text">Esta aplicación ya está abierta en otra pestaña de este dispositivo. Usa esa pestaña para registrar. Si la cerraste y sigues viendo este aviso, recarga la página.</span>
+      </div>
+
+      <!-- A-004: aviso previo al cierre de sesión por inactividad -->
+      <div class="version-banner version-banner--warning" id="session-warning" role="status" aria-live="polite" hidden>
+        <span>La sesión del panel se cerrará por inactividad en <strong id="session-warning-count">60 s</strong>.</span>
+        <button type="button" class="btn btn--primary btn--sm" id="session-continue">Seguir</button>
       </div>
 
       <p class="kiosk-action-chip" id="kiosk-current-action" hidden></p>
@@ -375,6 +391,11 @@
                  autocomplete="off" spellcheck="false" placeholder="HEPA-001"
                  aria-describedby="person-code-help person-code-error">
           <p id="person-code-help" class="field__help">Es el código del gafete y del QR. De 2 a 20 caracteres: letras, números o guiones.</p>
+          <p id="person-code-locked" class="field__help" hidden>
+            El código no se puede cambiar: es el identificador de la persona y de su QR.
+            Para asignar un código nuevo, crea otra persona con el código nuevo y
+            desactiva la anterior (su historial y sus permisos se conservan).
+          </p>
           <p id="person-code-error" class="field__error" role="alert" hidden></p>
         </div>
         <div class="field">

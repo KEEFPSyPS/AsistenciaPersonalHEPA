@@ -7,9 +7,11 @@
  *
  * La contraseña NUNCA se guarda: solo queda la sesión que Firebase gestiona.
  */
-import { authErrorMessage, configureDevice, loginAdmin, unconfigureDevice } from '../auth.js';
+import { authErrorMessage, configureDevice, loginAdmin, unlinkDevice } from '../auth.js';
+import { MESSAGES } from '../config.js';
 import { byId, setHidden, setText } from '../utils/dom.js';
 import { showToast } from '../ui/toast.js';
+import { confirmAction } from '../ui/confirm.js';
 
 /** Muestra el error de un formulario de acceso (accesible). */
 function showFormError(errorId, message, fieldIds = []) {
@@ -98,9 +100,27 @@ export function initLogin({ onSuccess, onCancel, onDeviceConfigured }) {
       return;
     }
     if (event.target.closest?.('[data-action="unconfigure-device"]')) {
-      await unconfigureDevice();
-      showToast('Dispositivo desvinculado', 'info');
-      onDeviceConfigured?.();
+      // A-008 / A-042: desvincular BORRA todo lo local del dispositivo.
+      const accepted = await confirmAction({
+        title: 'Desvincular dispositivo',
+        message: 'Se cerrará la sesión de este dispositivo y se borrarán TODOS sus datos locales '
+          + '(el índice del personal, los envíos pendientes, la caché de Firestore y la sesión). '
+          + 'Para volver a usarlo habrá que configurarlo otra vez con internet y la cuenta del kiosco. '
+          + 'Hazlo solo si la tablet cambia de sucursal o se ha perdido.',
+        acceptLabel: 'Desvincular y borrar',
+      });
+      if (!accepted) return;
+      const button = event.target.closest('[data-action="unconfigure-device"]');
+      button?.setAttribute('aria-busy', 'true');
+      try {
+        await unlinkDevice();
+        showToast(MESSAGES.deviceUnlinked, 'info');
+        onDeviceConfigured?.();
+      } catch {
+        showToast('No se pudo desvincular por completo. Cierra la app y vuelve a intentarlo.', 'error');
+      } finally {
+        button?.removeAttribute('aria-busy');
+      }
     }
   });
 }

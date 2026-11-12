@@ -11,6 +11,13 @@ export const APP_TITLE = 'Sistema de Control de Asistencia HEPA';
 export const APP_SHORT_NAME = 'HEPA Asistencia';
 
 /**
+ * Versión de la aplicación, inyectada en el build (`scripts/build.mjs` toma
+ * `package.json`). Se muestra en el aviso de actualización (A-043) y en la
+ * pantalla de diagnóstico (A-044).
+ */
+export const APP_VERSION = import.meta.env?.VITE_APP_VERSION ?? 'desarrollo';
+
+/**
  * Proyecto de Firebase de PRODUCCIÓN.
  *
  * El proyecto de los emuladores (`demo-hepa`) NO se declara aquí: se define
@@ -143,7 +150,29 @@ export const STORAGE_KEYS = Object.freeze({
   counters: 'hepa.counters',
   /** Cámara elegida por el dispositivo. */
   cameraId: 'hepa.cameraId',
+  /** Último desfase de reloj medido contra el servidor (A-016). */
+  clockOffset: 'hepa.clockOffset',
+  /** Marca de la última carga del índice (caducidad de 30 días). */
+  kioskIndexLoadedAt: 'hepa.kioskIndexLoadedAt',
 });
+
+/**
+ * Sesión de administración en una tablet compartida (A-004).
+ * El panel se cierra solo tras un rato sin usar el TECLADO, con un aviso
+ * previo que permite seguir.
+ */
+export const SESSION = Object.freeze({
+  /** Minutos sin teclear tras los cuales se cierra la sesión del panel. */
+  idleLogoutMinutes: 10,
+  /** Segundos de aviso antes de cerrar (con botón para seguir). */
+  warningSeconds: 60,
+});
+
+/**
+ * Caducidad del índice local del kiosco (A-042): pasados estos días sin
+ * poder refrescarlo con red, se deja de usar y se pide conexión.
+ */
+export const KIOSK_INDEX_MAX_AGE_DAYS = 30;
 
 /**
  * Parámetros de la cola offline y de la sincronización.
@@ -200,6 +229,12 @@ export const MESSAGES = Object.freeze({
   duplicateCode: 'Ese código ya existe.',
   sessionExpired: 'Tu sesión expiró. Vuelve a iniciar sesión.',
   configError: 'Configuración incorrecta',
+  /** A-016: el reloj de la tablet no coincide con el del servidor. */
+  clockOutOfSync: 'Revisa la fecha y hora de la tablet y vuelve a intentarlo.',
+  /** A-027: el servidor no confirmó el envío (hoy no se puede sincronizar). */
+  serverBusy: 'Guardado en este dispositivo, pendiente de enviar. Se enviará cuando el servidor lo permita.',
+  /** A-008: el dispositivo desvinculado borra todo lo local. */
+  deviceUnlinked: 'Dispositivo desvinculado. Se borraron los datos locales de este equipo.',
 });
 
 /* ------------------------- Entorno y configuración ------------------------- */
