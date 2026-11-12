@@ -40,5 +40,8 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 
-# Capturas de las pruebas de responsive (Fase 4)
+# Capturas de las pruebas de responsive (Fase 4) y artefactos de pruebas
 screenshots/
+test-artifacts/
+# Probetas temporales (nunca al repositorio)
+_probe-*

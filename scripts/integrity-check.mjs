@@ -5,7 +5,9 @@
  *   1. `firebase.json` no contiene TODAS las cabeceras de seguridad esperadas
  *      (CSP, HSTS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy,
  *      X-Frame-Options, COOP).
- *   2. `firestore.indexes.json` tiene menos índices compuestos de los esperados.
+ *   2. `firestore.indexes.json` declara menos índices compuestos de los
+ *      aprobados (hoy NINGUNO: la app filtra en memoria, ver docs/AUDITORIA.md
+ *      A-002) o no tiene la forma canónica `indexes` + `fieldOverrides`.
  *   3. Alguno de los archivos protegidos difiere del hash aprobado en
  *      `integrity.manifest.json` (lo actualiza el responsable con
  *      `npm run integrity:update`).
@@ -26,8 +28,16 @@ const PROTECTED_FILES = {
 
 const MANIFEST_PATH = 'integrity.manifest.json';
 
-/** Número mínimo de índices compuestos esperados. */
-const EXPECTED_INDEXES = 7;
+/**
+ * Número mínimo de índices compuestos aprobados.
+ *
+ * Es 0 desde la decisión del 11-11-2026: NINGUNA consulta de la app exige un
+ * índice compuesto (el panel escucha `attendance_logs` sin `where` y filtra en
+ * memoria; las subcolecciones se escuchan por persona con `orderBy` de un solo
+ * campo, que usa el índice automático). Si un bloque futuro añade una consulta
+ * que lo necesite, se sube este número **en el mismo commit** que el índice.
+ */
+const EXPECTED_INDEXES = 0;
 
 /** Cabeceras de seguridad que DEBEN estar en firebase.json. */
 const REQUIRED_HEADERS = [
@@ -93,6 +103,11 @@ export function checkIntegrity() {
       const count = Array.isArray(parsed.indexes) ? parsed.indexes.length : 0;
       if (count < EXPECTED_INDEXES) {
         problems.push(`firestore.indexes.json tiene ${count} índices; se esperan al menos ${EXPECTED_INDEXES}.`);
+      }
+      // Permite también la forma canónica con la lista vacía: el proyecto no
+      // declara índices compuestos y `fieldOverrides` debe existir.
+      if (!Array.isArray(parsed.fieldOverrides)) {
+        problems.push('firestore.indexes.json no declara "fieldOverrides" como lista.');
       }
     } catch (error) {
       problems.push(`firestore.indexes.json no es JSON válido: ${error.message}`);

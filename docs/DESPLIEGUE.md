@@ -69,22 +69,32 @@ firebase projects:buckets:list --project asistenciabecarioshepa
 > `hosting` + `firestore` **en el mismo comando** y verificar inmediatamente
 > después. Si algo falla a medias, ver la sección 5.
 
-### 1.3 Desplegar los índices compuestos varios días antes
+### 1.3 Índices compuestos: hoy **no hay ninguno**
 
-`firestore.indexes.json` **sí contiene índices compuestos** (siete):
+`firestore.indexes.json` está en su forma canónica y **no declara índices
+compuestos**:
 
-| Colección (`collectionGroup`) | Campos |
+```json
+{ "indexes": [], "fieldOverrides": [] }
+```
+
+Es una decisión explícita (ver `docs/AUDITORIA.md`, A-002), no un archivo
+incompleto:
+
+| Consulta real de la app | ¿Necesita índice compuesto? |
 |---|---|
-| `attendance_logs` | `dayKey` DESC, `clientTs` DESC |
-| `attendance_logs` | `personId` ASC, `clientTs` DESC |
-| `attendance_logs` | `origin` ASC, `clientTs` DESC |
-| `attendance_logs` | `deviceId` ASC, `clientTs` DESC |
-| `permisos` | `fecha` DESC |
-| `incapacidades` | `inicio` DESC |
-| `audit_log` | `ts` DESC |
+| Panel: escucha `attendance_logs` sin `where` y filtra en memoria por día, persona y origen | No |
+| `employees` ordenado por `name` (`orderBy` de un campo) | No: lo cubre el índice automático |
+| `employees/{code}/permisos` y `.../incapacidades` con `orderBy` de **un** campo | No: índice automático |
+| Correcciones y auditoría: escucha de colección completa | No |
 
-Los índices tardan en construirse. **Desplázalos con días de antelación** (no
-afectan a la app anterior porque solo añaden índices):
+Los índices que aparecían antes en este documento (`dayKey`, `personId`,
+`origin`, `deviceId`, `permisos.fecha`, `incapacidades.inicio`,
+`audit_log.ts`) eran una **propuesta** que nunca se desplegó ni se usó. Si en
+el futuro una consulta pasa a filtrar en Firestore (por ejemplo el reporte por
+rango de fechas propuesto en A-025), se añade **solo ese** índice al archivo,
+se sube `EXPECTED_INDEXES` en `scripts/integrity-check.mjs`, se ejecuta
+`npm run integrity:update` y se despliega con días de antelación:
 
 ```bash
 firebase deploy --only firestore:indexes --project asistenciabecarioshepa
@@ -93,8 +103,9 @@ firebase deploy --only firestore:indexes --project asistenciabecarioshepa
 > ⚠️ **Si la CLI pregunta si quieres borrar índices existentes, responde NO.**
 > Un «sí» eliminaría índices que la app anterior podría estar usando.
 
-Después, en **Firebase Console → Firestore → Índices**, confirma que los siete
-aparecen en estado **«Habilitado»** antes de la ventana de cambio.
+> **SUPUESTO (nunca comprobado):** no se ha consultado la consola del proyecto
+> real. Si allí existen índices creados a mano, este despliegue **no los toca**
+> mientras no se acepte borrarlos.
 
 ### 1.4 Guardar las reglas actuales (para poder revertir)
 
@@ -595,7 +606,8 @@ git remote -v        # si NO devuelve nada, no hay remoto
 ```bash
 # ---- Antes de la ventana (sin riesgo para la app anterior) ----
 firebase projects:buckets:list --project asistenciabecarioshepa   # ¿Storage?
-firebase deploy --only firestore:indexes --project asistenciabecarioshepa
+#   índices: hoy no hay ninguno declarado (ver §1.3); si se añaden, desplegarlos aparte:
+#   firebase deploy --only firestore:indexes --project asistenciabecarioshepa
 firebase hosting:sites:list --project asistenciabecarioshepa
 gcloud auth application-default login
 node scripts/backup-export.mjs --confirmo-respaldo-de-produccion --out respaldos

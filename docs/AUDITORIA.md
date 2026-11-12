@@ -11,9 +11,10 @@ problemas y este informe. Nada se ejecutó contra producción: el emulador local
 
 > **Estado esperado de la suite normal.** Antes de empezar, `npm test`
 > ya tenía **1 prueba fallando** (`tests/entornos.test.js:110`, ver [A-009]) por
-> el estado **no confirmado** de `firestore.indexes.json`. No se ha tocado: es
-> una decisión tuya (¿se aprueban y se confirman los 4 índices, o se restauran
-> los 7?).
+> el estado **no confirmado** de `firestore.indexes.json`. **Resuelto en el
+> Bloque 1**: índices canónicos, `EXPECTED_INDEXES = 0`, manifiesto regenerado y
+> `npm test` **108/108**. La causa de la reescritura (`firebase init firestore`)
+> está demostrada en `docs/AUDITORIA-CORRECCIONES.md` §Bloque 1.1.
 
 ---
 
@@ -21,8 +22,8 @@ problemas y este informe. Nada se ejecutó contra producción: el emulador local
 
 | Severidad | Nº | IDs |
 |---|--:|---|
-| **P0** (bloquea salida en vivo) | 3 | A-002, A-003, A-011 |
-| **P1** (alto) | 12 | A-001, A-004, A-005, A-006, A-007, A-012, A-013, A-014, A-015, A-016, A-017, A-018 |
+| **P0** (bloquea salida en vivo) | 2 | A-002 (→ P1 por tu decisión y **corregido**), A-003 (**corregido**) |
+| **P1** (alto) | 13 | A-001, **A-011 (sube a P1)**, A-004, A-005, A-006, A-007, A-012, A-013, A-014, A-015, A-016, A-017, A-018 |
 | **P2** (medio) | 14 | A-008, A-009, A-020, A-021, A-022, A-023, A-024, A-025, A-026, A-027, A-028, A-030, A-031, A-040 |
 | **P3** (mejora) | 10 | A-019, A-041, A-042, A-043, A-044, A-045, A-046, A-047, A-050, A-051 |
 
@@ -32,28 +33,36 @@ problemas y este informe. Nada se ejecutó contra producción: el emulador local
 **Cómo leer «ESTADO»:** *VERIFICADO* = comprobado en el código (con
 `archivo:línea`) o reproducido con una prueba de `tests/auditoria/`.
 *SUPUESTO* = no demostrado en este equipo (normalmente requiere la consola de
-Firebase o un dispositivo real).
+Firebase o un dispositivo real). *corregido* / *pendiente* = avance del plan de
+la sección 2 (detalle en `docs/AUDITORIA-CORRECCIONES.md`).
 
 ---
 
-## 2. Plan de corrección priorizado
+## 2. Plan de corrección priorizado (revisado con tus correcciones)
 
-Cada bloque es un commit por área y se hace **solo con tu aprobación**.
+Un commit por bloque; las pruebas (`npm test`, `npm run test:rules`,
+`npm run test:scripts`) en verde al final de cada uno.
 
-| # | Qué | Hallazgos | Esfuerzo |
+| Bloque | Qué | Hallazgos | Estado |
 |---|---|---|---|
-| 1 | **Cerrar la escritura masiva del kiosco** (P0): reglas de cuota o Cloud Functions + límite por persona/día. | A-011 | 2–3 d (reglas) / 5 d (Functions) |
-| 2 | **Decidir los índices** (P0): confirmar o revertir `firestore.indexes.json`; medir las consultas reales. | A-002 | 0.5 d + espera de construcción |
-| 3 | **Alinear la tabla de permisos con las reglas y la app** (P0 de documentación). | A-003 | 2 h |
-| 4 | **Reducir la enumeración** (P1): directorio mínimo del kiosco + App Check en modo Aplicar + códigos más largos. | A-001 | 3–5 d + migración |
-| 5 | **Sesión y datos en la tablet** (P1): limpieza al cerrar sesión, cierre por inactividad, una sola pestaña. | A-004, A-005, A-017 | 1–2 d |
-| 6 | **Estabilidad de la cola offline** (P1): reintento visible, rechazos con verificación y aviso de reloj. | A-006, A-012, A-016 | 2–3 d |
-| 7 | **Dependencias y CSP** (P1): jsPDF, SheetJS, DOMPurify transitivo y la CSP documentada. | A-013, A-014 | 2–4 d |
-| 8 | **Exportaciones seguras** (P2): neutralizar fórmulas en CSV/Excel/PDF. | A-040 | 4 h |
-| 9 | **Código de persona = id** (P1): bloquear el cambio o migrar con copia. | A-007 | 1–2 d |
-| 10 | **Validación de contenido en reglas** (P2): nombre, cargo, `dayKey`, `createdAt`, índice. | A-020…A-023 | 1 d |
-| 11 | **Documentación** (P1/P2): SEGURIDAD, README, DESPLIEGUE, PRUEBA-TABLET. | A-018, A-019, A-044, A-045 | 1 d |
-| 12 | **Operación** (P2/P3): respaldo programado, alertas, pantalla de diagnóstico, E2E. | A-046…A-051 | 3–5 d |
+| 1 | **Higiene**: índices canónicos (`{ "indexes": [], "fieldOverrides": [] }`), `EXPECTED_INDEXES`, manifiesto, documento de índices, prueba flamante, docs (SEGURIDAD, README, DESPLIEGUE), `dist/` regenerado | A-002, A-003, A-014, A-018, A-031, A-045b, A-009 | **corregido** |
+| 2 | **Uso diario** (sin tocar reglas): cierre de sesión del admin, inactividad 10 min, código bloqueado al editar, reintento de rechazados, aviso de reloj, una sola pestaña, borrado en lotes, aviso global de errores, `resource-exhausted`, recarga con formulario, desvincular borra todo, permisos por pestaña | A-004, A-005, A-006, A-007, A-008, A-012, A-015, A-016, A-017, A-024, A-027, A-028, A-042, A-043 | pendiente |
+| 3 | **Exportaciones y dependencias**: `sanitizeCell`, CSV UTF-8 con BOM en lugar de Excel, jsPDF/autotable al día, versiones exactas, `npm audit` antes/después | A-040, A-013 | pendiente |
+| 4 | **Reportes por rango de fechas**: propuesta escrita (consulta, índices, aviso de límite) **antes** de implementar | A-025 | **pendiente de tu OK** |
+| 5 | **Reglas** (diff preparado, sin aplicar hasta tu aprobación): kiosco sin `get` de `employees`, alfabeto de nombre y cargo, `createdAt`, `dayKey`, índice | A-001, A-020, A-021, A-022, A-023 | **pendiente de tu OK** |
+| 6 | **Controles operativos y calidad**: `incident-cleanup`, `revoke-user`, INCIDENTES, anomalías, diagnóstico, respaldo semanal, ESLint, Playwright, volumen y resistencia | A-011, A-044, A-045, A-046, A-047, A-050, A-051 | pendiente |
+
+> **A-011 ya no se implementa con documento «slot» ni Cloud Functions** (P1):
+> transacciones no disponibles sin conexión, `exists()` no ve lo escrito en el
+> mismo lote (haría falta `existsAfter()`), un slot por persona/acción/día
+> bloquea usos legítimos y cualquier límite de frecuencia choca con la ráfaga
+> de la cola offline al reconectar. Se cubre con **controles operativos** en el
+> Bloque 6.
+>
+> **A-023 sin `people.all(...)`**: las reglas de Firestore no tienen bucles ni
+> lambdas; solo se limita el tamaño de la lista y las claves del documento.
+
+El detalle de lo hecho está en [`docs/AUDITORIA-CORRECCIONES.md`](AUDITORIA-CORRECCIONES.md).
 
 
 ---
@@ -69,9 +78,9 @@ verde) y `tests/auditoria/lib/cobertura.mjs` (informe
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
 | A-001 | P1 | Con una cuenta de kiosco comprometida, el personal completo es enumerable (`get` por código + índice del kiosco con todos los códigos). | VERIFICADO |
-| A-002 | P0 | `firestore.indexes.json` tiene 4 índices sin confirmar; `firebase.json` lo publicaría (borrando 3 índices). | VERIFICADO |
-| A-003 | P0 | La tabla de permisos y la sección de riesgos de `docs/SEGURIDAD.md` no coinciden con las reglas ni con la conducta real. | VERIFICADO |
-| A-011 | P0 | Nada limita la cantidad de asistencias que escribe el kiosco. | VERIFICADO |
+| A-002 | P1 | `firestore.indexes.json` tenía 4 índices sin confirmar (el commit tenía 7) porque `firebase init firestore` lo reescribió; `firebase.json` lo publicaría. **Corregido**: `{ "indexes": [], "fieldOverrides": [] }`, `EXPECTED_INDEXES = 0`, manifiesto y DESPLIEGUE §1.3 alineados. El «3 índices en producción» es SUPUESTO. | **corregido** (Bloque 1) |
+| A-003 | P0 | La tabla de permisos y la sección de riesgos de `docs/SEGURIDAD.md` no coinciden con las reglas ni con la conducta real. **Corregido**: tabla por unidad de permiso (`get`/`list`/`read`), riesgos con «detectable con» y justificación correcta de la anulación. | **corregido** (Bloque 1) |
+| A-011 | P1 | Nada limita la cantidad de asistencias que escribe el kiosco. **Decisión: NO** documento «slot» ni Cloud Functions (las transacciones no funcionan sin conexión, `exists()` no ve lo del mismo lote, un slot por persona/acción/día bloquea usos legítimos y un límite de frecuencia choca con la ráfaga al reconectar). Se resuelve con **controles operativos** en el Bloque 6. | **pendiente** (Bloque 6) |
 | A-012 | P1 | Un `permission-denied` se marca «rechazado» y no se puede reintentar desde la interfaz. | VERIFICADO |
 | A-016 | P1 | Reloj adelantado/atrasado: el servidor rechaza y la app no avisa. | VERIFICADO (código) |
 | A-020 | P2 | Sin validación de contenido: nombre de solo saltos de línea, cargo con `<script>`, `personName` con espacios. | VERIFICADO (prueba) |
@@ -125,16 +134,21 @@ acepta credenciales nuevas.
 `docs/DESPLIEGUE.md` §1.3 (dice «siete»).
 
 **Estado actual**
-- El archivo de trabajo tiene **4 índices**, todos de `attendance_logs`
+- El archivo de trabajo tenía **4 índices**, todos de `attendance_logs`
   (`dayKey+clientTs`, `personId+clientTs`, `origin+clientTs`,
   `deviceId+clientTs`).
-- El commit `5ce3166` tenía **7** (añadía `permisos.fecha`,
-  `incapacidades.inicio` y `audit_log.ts`). El archivo **no está confirmado**
+- El commit `d4e6ebb` (Fase 5.1) lo creó con **7** (añadía `permisos.fecha`,
+  `incapacidades.inicio` y `audit_log.ts`); el commit `5ce3166` **no lo tocó**,
+  solo añadió el manifiesto y el guard. El archivo **no estaba confirmado**
   (`git status` → `M firestore.indexes.json`).
-- `npm run integrity:check` falla: «tiene 4 índices; se esperan al menos 7» +
+- `npm run integrity:check` fallaba: «tiene 4 índices; se esperan al menos 7» +
   «cambió respecto al hash aprobado».
-- `firebase.json` publica ese archivo tal cual: **un `deploy:firestore`
-  borraría los 3 índices** que hoy existen en producción.
+- **Por qué se reescribió**: `firebase init firestore` (Fase 6) descarga los
+  índices existentes y sobrescribe el archivo **antes** de preguntar (demostrado
+  con `git log`/`reflog`, el historial de la shell y el código de
+  `firebase-tools`: ver `docs/AUDITORIA-CORRECCIONES.md` §Bloque 1.1).
+- `firebase.json` publica ese archivo tal cual, así que un `deploy:firestore`
+  borraría del proyecto los índices que no estén en el archivo.
 
 **Consultas reales de la app** (todas las `getDocs`/`onSnapshot`/`query`):
 
@@ -149,21 +163,27 @@ acepta credenciales nuevas.
 | 7 | `getDoc(settings/kiosk_index)` | `js/repository.js:396` | — | Ninguno |
 
 **Conclusión:** **ninguna consulta de la aplicación exige índice compuesto
-hoy**. Los 4 índices de `attendance_logs` son previsión; los 3 históricos
+hoy**. Los 4 índices de `attendance_logs` eran previsión; los 3 históricos
 tampoco los usa ninguna consulta. El panel filtra en memoria (A-025).
 
-**Riesgo real:** el P0 no es «falta un índice para una consulta» sino que el
-archivo publicado **borra índices sin decisión explícita** y que la
-comparación automática («se esperan 7») ya no representa la realidad.
+> **SUPUESTO (no verificado):** la auditoría dio por hecho que «hoy existen 3
+> índices en producción». **Nunca se ha desplegado ni consultado la consola del
+> proyecto real**: ese dato no está demostrado y no se usa para decidir nada.
 
-**Solución propuesta (sin aplicar)**
-1. Decidir el conjunto definitivo. Si el panel sigue filtrando en memoria,
-   `{ "indexes": [], "fieldOverrides": [] }` es suficiente y honesto.
-2. Alinear `EXPECTED_INDEXES` y regenerar `integrity.manifest.json`
-   (`npm run integrity:update`).
-3. Corregir `docs/DESPLIEGUE.md` §1.3.
+**Riesgo real:** el P0 no era «falta un índice para una consulta» sino que el
+archivo publicado **borra índices sin decisión explícita** y que la comparación
+automática («se esperan 7») ya no representa la realidad.
 
-#### A-003 · La tabla de permisos y los riesgos no coinciden con las reglas (P0 documentación) — VERIFICADO
+**Solución aplicada (Bloque 1)**
+1. Conjunto definitivo: `{ "indexes": [], "fieldOverrides": [] }` (el panel
+   filtra en memoria; ninguna consulta lo exige).
+2. `EXPECTED_INDEXES = 0` en `scripts/integrity-check.mjs` (+ forma canónica) y
+   `npm run integrity:update` regeneró `integrity.manifest.json`.
+3. `docs/DESPLIEGUE.md` §1.3 reescrita con la tabla de consultas y la forma
+   canónica. Si el Bloque 4 (reportes por rango) necesita índices, se añadirán
+   allí **con** su `EXPECTED_INDEXES`.
+
+#### A-003 · La tabla de permisos y los riesgos no coinciden con las reglas (P0 documentación) — **corregido** (Bloque 1)
 
 **Dónde:** `docs/SEGURIDAD.md:44-67` (tabla) y `:177-193` (riesgos
 residuales), frente a `firestore.rules` y al cliente.
@@ -176,11 +196,16 @@ residuales), frente a `firestore.rules` y al cliente.
 | §6 riesgo «fichar por otra persona» — *mitigación*: «anti-duplicado de 60 s, bloqueo tras 5 intentos» | sugiere límite del servidor | Esos controles viven SOLO en el cliente (`js/offline/counters.js`, `js/asistencia.js`); las reglas no aplican ninguno (A-011). |
 | §3 «si el reloj … la app debe informarlo con un mensaje claro» | requisito | No existe esa comprobación (A-016). |
 
-**Solución propuesta (documentación):** reescribir §2 como «las reglas» con una
-columna «consulta que hace la app»; en §6 cambiar «mitigado por» por «detectable
-con». **Esfuerzo:** 2 h.
+**Solución aplicada (documentación, Bloque 1):** §2 reescrita como «la regla» con
+la unidad de permiso real de cada rama (`get`, `list` o `read`) y aclaración de
+que el `get` del kiosco es **irrestricto** (A-001); §6 pasa de «mitigado por» a
+**«detectable con»** + «limita el daño», y se añade el riesgo de enumeración. La
+justificación de la anulación se corrigió: la app usa
+`setDoc(doc(db,'attendance_corrections',logId), …)`; la regla solo permite
+`create` y niega `update`, así que un segundo `setDoc` sobre el mismo id se
+evalúa como actualización de un documento existente y **se deniega**.
 
-#### A-011 · Sin límite de escritura para el kiosco (P0) — VERIFICADO
+#### A-011 · Sin límite de escritura para el kiosco (P1, reubicado) — **pendiente** (Bloque 6)
 
 **Dónde:** `firestore.rules:164-197` (solo valida tipos y formatos).
 **Prueba:** *A-011 · demuestra fallo conocido: 10 registros idénticos seguidos
@@ -193,9 +218,31 @@ los reportes; el anti-duplicado de la app no interviene porque no se usa la app.
 
 **Impacto:** coste económico, datos falsos y ningún aviso automático (A-050).
 
+**Decisión (11-11-2026): NO se implementa el documento «slot» ni Cloud
+Functions.** Motivos:
+
+1. **Las transacciones no funcionan sin conexión.** El kiosco debe poder
+   registrar con la tablet sin red; una transacción que escribe el slot y el
+   log falla offline y rompería el uso diario.
+2. **`exists()` no ve lo creado en el mismo lote.** Aunque se hiciera con un
+   lote, la comprobación del slot tendría que ser `existsAfter()`, que complica
+   la regla sin resolver el problema real.
+3. **Un slot por persona/acción/día bloquea usos legítimos** (volver a entrar
+   tras una salida, dos turnos, correcciones del mismo día).
+4. **Cualquier límite de frecuencia en reglas choca con la ráfaga de la cola
+   offline al reconectar**: todos los pendientes se envían de golpe y el
+   servidor los rechazaría en bloque.
+
+**Solución (Bloque 6): controles operativos.** `scripts/incident-cleanup.mjs`
+(filtra por `deviceId` y ventana de tiempo, con dry-run),
+`scripts/revoke-user.mjs` (revoca tokens), `docs/INCIDENTES.md` (cuenta de
+kiosco comprometida, tablet perdida) y una **vista de anomalías** en el panel
+(ráfagas por persona o dispositivo, checks fuera de horario, dispositivos con
+pendientes de más de 24 h). Sin colecciones nuevas y sin cambiar reglas.
+
 **Solución propuesta (no aplicada).** Las reglas no pueden contar documentos:
 
-*(a) Documento «slot» por persona, acción y día (id determinista)*
+*(a) Documento «slot» por persona, acción y día (id determinista)* — **DESCARTADO**
 
 ```diff
 +    match /attendance_slots/{slotId} {
@@ -226,8 +273,9 @@ valida la ráfaga por `deviceId`. Requiere plan Blaze y Functions (hoy no hay).
 
 **Esfuerzo:** (a) 2–3 d con migración del día en curso; (b) 5 d.
 
-
-**Esfuerzo:** 0.5 d de decisión + 10–60 min de construcción si se despliegan.
+> Las dos propuestas anteriores (§(a) y §(b)) se conservan solo como registro
+> histórico: **no se implementan** (decisiones 1–4 de arriba). Se sustituyen por
+> los controles operativos del Bloque 6.
 
 
 #### A-012 · Rechazo marcado sin verificación y sin reintento (P1) — VERIFICADO
@@ -278,6 +326,23 @@ aviso «Revisa la fecha y hora de la tablet». **Esfuerzo:** 1 d.
 
 **Solución propuesta (diff, sin aplicar).** Ojo: el patrón de nombres exige
 decidir el alfabeto (acentos, apóstrofe, guion).
+
+> **Correcciones aceptadas (11-11-2026) — el diff de abajo queda sustituido por
+> esto en el Bloque 5:**
+>
+> - **A-020:** el patrón propuesto deja pasar nombres de **solo espacios** (el
+>   espacio está dentro de la clase). El **primer carácter debe ser una letra**.
+>   Alfabeto aprobado: letras (incluidas acentuadas y ñ/ü), números, espacio,
+>   punto, coma, apóstrofe y guion; en `role` también `/`, `&` y paréntesis.
+>   Nombre 2–80 y cargo hasta 60; `personName` igual. Sin saltos de línea ni `<`
+>   ni `>`. **En Firestore no se puede escribir la clase literal con acentos**
+>   (comprobado en este equipo): el motor RE2 ignora `\u00C0-\u017F` y
+>   `[A-Za-zÁÉ…]` no coincide con «Ñandú»; hay que usar `\p{L}`.
+> - **A-020:** el escape de la comilla simple (`\'`) **se probará en el
+>   emulador**; no se dará por bueno sin prueba.
+> - **A-023:** `people.all(...)` **no existe** en las reglas de Firestore (no hay
+>   bucles ni lambdas). Solo se limita el **tamaño de la lista** y las **claves
+>   del documento** (`settings/kiosk_index`), no la forma de cada elemento.
 
 ```diff
 @@ employees (create, update)
@@ -330,7 +395,7 @@ de app).
 
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
-| A-002 | P0 | (índices) Ver área 1. | VERIFICADO |
+| A-002 | P0 | (índices) Ver área 1. | **corregido** |
 | A-024 | P2 | Suscripciones de permisos: el supervisor abre una por persona y la pestaña se oculta sin cancelarlas. | VERIFICADO |
 | A-025 | P2 | Los listeners no tienen filtro de fecha ni paginación: 1000 registros por regla de Firestore. | VERIFICADO |
 | A-026 | P2 | Cada escritura del kiosco cuesta 1 lectura extra por `exists()`; cada cambio de persona cuesta 1 lectura del índice + escritura de hasta 5000 entradas. | VERIFICADO (código) |
@@ -589,7 +654,7 @@ cliente: el *enforcement* se hace en la consola. **Sin hallazgos.**
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
 | A-013 | P1 | `npm audit --omit=dev`: **1 crítica (jsPDF) y 7 altas** (jsPDF, SheetJS, DOMPurify 2.5.9 transitivo, `@grpc/grpc-js`). | VERIFICADO (comando) |
-| A-014 | P1 | La CSP documentada en `docs/SEGURIDAD.md` §5 no coincide con la de `firebase.json`. | VERIFICADO |
+| A-014 | P1 | La CSP documentada en `docs/SEGURIDAD.md` §5 no coincide con la de `firebase.json`. **Corregido**: §5 copia la CSP real y aclara que `apis.google.com` y el dominio `firebaseapp.com` **no** están en ella. | **corregido** (Bloque 1) |
 | A-040 | P2 | Inyección de fórmulas en CSV y Excel. | VERIFICADO (pruebas) |
 | A-041 | P3 | Contenido de los QR: se valida el patrón antes de usarlo; falta un mensaje específico. | VERIFICADO (código) |
 | A-042 | P2 | Datos personales en `localStorage` y en la caché de Firestore del dispositivo. | VERIFICADO (código) |
@@ -772,11 +837,11 @@ virtualización: con 1000 filas cada `onSnapshot` reconstruye la lista completa 
 
 | ID | Sev. | Hallazgo | Estado |
 |---|---|---|---|
-| A-009 | P2 | `npm test` falla en `tests/entornos.test.js:110` por el estado no confirmado de los índices. | VERIFICADO (comando) |
-| A-031 | P2 | `tests/rules/asistencias.test.js` tiene una prueba **intermitente** («rechaza si ts no es el del servidor»). | VERIFICADO (reproducido) |
+| A-009 | P2 | `npm test` fallaba en `tests/entornos.test.js:110` por el estado no confirmado de los índices. **Corregido**: `npm test` 108/108 en verde. | **corregido** (Bloque 1) |
+| A-031 | P2 | `tests/rules/asistencias.test.js` tenía una prueba **intermitente** («rechaza si ts no es el del servidor»). **Corregido**: `ts` fijo (`Timestamp.fromMillis(0)`), también en `tests/auditoria/areas1-reglas.test.js`; `test:rules` 91/91. | **corregido** (Bloque 1) |
 | A-047 | P3 | No hay `npm run lint` ni `test:e2e`. | VERIFICADO (package.json) |
-| A-018 | P1 | `README.md` afirma que hay restauración y no la había (hoy sí existe la propuesta en `scripts/restore-import.mjs`). | VERIFICADO |
-| A-045b | P3 | `docs/DESPLIEGUE.md` §1.3 describe 7 índices que ya no están en el archivo. | VERIFICADO |
+| A-018 | P1 | `README.md` afirmaba que había restauración y no la había. **Corregido**: §9 con el procedimiento real de `scripts/restore-import.mjs` (dry-run por defecto, banderas, `--verificar`). | **corregido** (Bloque 1) |
+| A-045b | P3 | `docs/DESPLIEGUE.md` §1.3 describía 7 índices que ya no están en el archivo. **Corregido**: §1.3 reescrita al conjunto aprobado (**ninguno**). | **corregido** (Bloque 1) |
 
 #### A-009 · `npm test` en rojo de origen (P2) — VERIFICADO
 
@@ -959,33 +1024,19 @@ tablet (`hepa.pendingLogs`). Qué debería vigilar el responsable:
 
 ---
 
-## 5. Preguntas que necesitan tu decisión
+## 5. Preguntas: **respondidas** (11-11-2026)
 
-1. **Índices (A-002):** ¿se **confirman** los 4 índices actuales (y se ajusta
-   `EXPECTED_INDEXES`/manifiesto), o se **restauran los 7** del commit
-   `5ce3166`? Si el panel pasa a filtrar en Firestore (A-025), hará falta al
-   menos `dayKey + clientTs`.
-2. **Límite de escritura (A-011):** ¿se acepta el documento «slot» por persona,
-   acción y día (cambia el modelo y requiere migración), o se implanta Cloud
-   Functions (plan Blaze)?
-3. **Directorio del kiosco (A-001):** ¿migramos a `kiosk_directory/{code}` con
-   nombre corto y estado (el kiosco deja de ver el cargo), o solo se activa App
-   Check en «Aplicar»?
-4. **Códigos de persona (A-007):** ¿se bloquea el cambio de código al editar
-   (rápido), o se implementa la migración completa con copia de
-   subcolecciones?
-5. **Alfabeto de nombres y cargos (A-020):** ¿qué caracteres se aceptan
-   (acentos, apóstrofes, guiones, `&`)? El diff propuesto depende de ello.
-6. **Dependencias (A-013):** ¿se actualiza jsPDF a 4.x (cambio mayor) y se
-   asume el riesgo de SheetJS sin parche, o se sustituye la exportación de Excel
-   por CSV?
-7. **Cierre por inactividad (A-004):** ¿cuántos minutos en el panel?
-8. **Prueba flaky (A-031):** ¿autorizas corregir
-   `tests/rules/asistencias.test.js:381` (`ts: new Date()` → valor fijo)? Hoy
-   es lo único que puede hacer fallar `npm run test:rules` de forma aleatoria.
-9. **`dist/` y `.firebase/hosting.*.cache`:** ¿los regeneramos con
-   `npm run build` antes de cualquier despliegue? (el artefacto actual no pasa
-   el guard).
+| # | Pregunta | Decisión |
+|---|---|---|
+| 1 | Índices (A-002) | `{ "indexes": [], "fieldOverrides": [] }`. Solo se añadirán si el Bloque 4 los necesita. El «3 índices en producción» es **SUPUESTO**. |
+| 2 | Límite de escritura (A-011) | **Ni slot ni Cloud Functions.** Controles operativos en el Bloque 6. |
+| 3 | Directorio del kiosco (A-001) | Bloque 5: el kiosco pierde el `get` de `employees` y valida con `settings/kiosk_index`. |
+| 4 | Códigos de persona (A-007) | **Opción (a)**: el código queda bloqueado al editar; para cambiarlo se crea otra persona y se desactiva la anterior (Bloque 2). |
+| 5 | Alfabeto de nombres y cargos (A-020) | Letras con acentos, ñ, ü, números, espacio, punto, coma, apóstrofe y guion; en `role` además `/`, `&` y paréntesis. **Primer carácter: letra.** Nombre 2–80, cargo ≤ 60. Sin saltos de línea ni `<>`. |
+| 6 | Dependencias (A-013) | Bloque 3: fuera `xlsx` (CSV UTF-8 con BOM), jsPDF/autotable al día, versiones exactas. |
+| 7 | Cierre por inactividad (A-004) | **10 minutos**, con aviso 1 minuto antes (Bloque 2). |
+| 8 | Prueba flaky (A-031) | Sí, corregida (Bloque 1). |
+| 9 | `dist/` y `.firebase/` | `dist/` regenerado con `npm run build`; los dos están en `.gitignore` (Bloque 1). |
 
 ---
 
@@ -994,6 +1045,7 @@ tablet (`hepa.pendingLogs`). Qué debería vigilar el responsable:
 | Archivo | Qué es |
 |---|---|
 | `docs/AUDITORIA.md` | Este informe. |
+| `docs/AUDITORIA-CORRECCIONES.md` | **Nuevo:** avance de cada bloque (qué se cambió, por qué se reescribió el archivo de índices, pruebas antes/después, commits). |
 | `docs/auditoria-cobertura.md` | Reporte de `ruleCoverage` y ramas cerradas. |
 | `tests/auditoria/helpers.js` | Entorno de reglas propio (proyecto `demo-hepa`, emulador). |
 | `tests/auditoria/areas1-reglas.test.js` | 49 pruebas de atacante; incluye las marcadas «demuestra fallo conocido». |
@@ -1009,31 +1061,25 @@ tablet (`hepa.pendingLogs`). Qué debería vigilar el responsable:
 **Comandos**
 
 ```bash
-npm test            # suite normal (hoy: 107/108; ver A-009)
-npm run test:rules  # reglas contra el emulador (90 pruebas)
+npm test            # suite normal (108/108 en verde desde el Bloque 1)
+npm run test:rules  # reglas contra el emulador (91 pruebas)
+npm run test:scripts# scripts de producción (28/28)
 npm run audit:rules # TODAS las pruebas + tests/auditoria (215 pruebas, verde)
 npm run audit:coverage
 npm run backup:audit
 npm run restore -- --project demo-hepa --from respaldos-auditoria/<fecha>
 ```
 
-**Commits de esta fase (uno por área):** área 1 (reglas + cobertura), áreas 8
-y 7 (restauración y prueba flaky) y área 5 (exportaciones). El resto de áreas
-no tiene pruebas nuevas: sus hallazgos son de lectura de código o de consola y
-se documentan aquí.
-
-**Sin cambios en:** `js/**`, `firestore.rules`, `storage.rules`,
-`firebase.json`, `firestore.indexes.json`, `integrity.manifest.json` (el
-`M firestore.indexes.json` que verás en `git status` ya estaba antes de
-empezar).
+**Commit del Bloque 1:** higiene (índices canónicos, guard, manifiesto,
+prueba flaky, documentación, `dist/` regenerado).
 
 ---
 
-## 7. Esperando tu aprobación
+## 7. Estado
 
-No se ha corregido ningún hallazgo. Cuando respondas a las preguntas de la
-sección 5, propongo entregar las correcciones en este orden y un commit por
-área: **(1) A-011 y A-002** (P0, sin tocar la interfaz), **(2) A-003** (solo
-documentación), **(3) A-004, A-005, A-017**, **(4) A-006, A-007, A-012**,
-**(5) A-013, A-014**, **(6) A-020…A-023** y **(7) A-040**.
+El Bloque 1 está aplicado y en verde; el detalle por bloque (archivos
+cambiados, pruebas antes/después, lo que no se pudo verificar y el commit) vive
+en `docs/AUDITORIA-CORRECCIONES.md`. Los Bloques 4 y 5 **esperan tu OK**
+(propuesta escrita y diff de reglas respectivamente) antes de implementarse.
+`firestore.rules` sigue **congelado**.
 

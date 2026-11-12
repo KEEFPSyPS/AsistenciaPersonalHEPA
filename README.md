@@ -75,7 +75,10 @@ cp .env.example .env.local       # Linux / macOS
 | `npm run tablet:full` | **Todo en uno** para la tablet: emuladores + datos + build + preview |
 | `npm run test` | Pruebas unitarias (Vitest) |
 | `npm run test:rules` | Pruebas de las reglas de Firestore |
-| `npm run test:all` | Ambas suites |
+| `npm run test:scripts` | Pruebas de los scripts de producción (emulador) |
+| `npm run test:all` | Ambas suites (`test` + `test:rules`) |
+| `npm run integrity:check` | Verifica hashes y cabeceras de los archivos críticos |
+| `npm run integrity:update` | Regenera los hashes aprobados (solo el responsable) |
 
 ## 3. Desarrollo local con emuladores
 
@@ -273,19 +276,62 @@ npm run claims -- --email admin@hepa.mx --show
 
 ## 9. Respaldo y restauración
 
-**Respaldo completo** (solo lectura, con el Admin SDK):
+### 9.1 Respaldo completo (solo lectura)
 
 ```bash
-gcloud auth application-default login       # una vez
-node scripts/backup-export.mjs --out respaldos
+gcloud auth application-default login                     # una vez
+node scripts/backup-export.mjs --confirmo-respaldo-de-produccion
 ```
 
-Los archivos JSON exportados permiten reconstruir las colecciones con el Admin
-SDK si hubiera una pérdida de datos (ver
-[docs/DESPLIEGUE.md](docs/DESPLIEGUE.md) → *Reversión*).
+Crea `respaldos/<AAAA-MM-DDThh-mm-ss>/` con un archivo `<coleccion>.json` por
+colección raíz (`employees`, `attendance_logs`, `attendance_corrections`,
+`audit_log`, `settings`, y las rutas antiguas `artifacts/...` si existen), las
+subcolecciones (`permisos`, `incapacidades`) dentro de cada documento y un
+`manifest.json` con el recuento. **No escribe nada en Firestore.**
 
-> Los documentos de `attendance_logs` son **inmutables**: un respaldo es la
-> única vía de recuperar un registro borrado por error en la consola.
+> Los documentos de `attendance_logs` son **inmutables** desde el cliente: un
+> respaldo es la única vía de recuperar un registro borrado por error en la
+> consola.
+>
+> La carpeta `respaldos/` está en `.gitignore`: contiene datos personales.
+
+### 9.2 Restauración real (`scripts/restore-import.mjs`)
+
+La restauración **no es automática**. El script:
+
+- **Simula por defecto** (`--dry-run` implícito): informa de lo que haría y no
+  escribe nada.
+- Solo escribe con `--confirmo-restaurar`, y sobre un proyecto que no sea
+  `demo-*` exige además `--confirmo-produccion`.
+- Reconstruye la jerarquía completa (documento → subcolecciones) y convierte
+  `{ "__type": "timestamp", "value": "ISO" }` a `Timestamp` de Firestore.
+- Con `--verificar` compara el respaldo con la base después de restaurar
+  (documentos, rutas y campos) y **falla si hay diferencias** (ida y vuelta).
+
+Procedimiento:
+
+```bash
+# 0) Un respaldo NUEVO del estado actual antes de tocar nada.
+node scripts/backup-export.mjs --confirmo-respaldo-de-produccion
+
+# 1) Ensayo: ver qué haría, sin escribir.
+node scripts/restore-import.mjs --project asistenciabecarioshepa \
+  --from respaldos/<fecha>
+
+# 2) Aplicar de verdad (solo con autorización del responsable).
+node scripts/restore-import.mjs --project asistenciabecarioshepa \
+  --from respaldos/<fecha> --confirmo-restaurar --confirmo-produccion --verificar
+```
+
+Ensayo previo sin tocar producción (recomendado antes del paso 2): restaurar el
+mismo respaldo en el emulador (`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
+--project demo-hepa --confirmo-restaurar --verificar`) y comprobar que
+`--verificar` termina en verde.
+
+### 9.3 Frecuencia
+
+Respaldo **semanal** programado y **prueba de restauración mensual** en el
+emulador (ver `docs/OPERACION.md` → respaldo y continuidad).
 
 ## 10. Solución de problemas
 
@@ -361,7 +407,7 @@ Tres archivos de configuración están protegidos por `integrity.manifest.json`
 | Archivo | Qué protege |
 |---|---|
 | `firebase.json` | Cabeceras de seguridad (CSP, HSTS, COOP…) y cachés de Hosting |
-| `firestore.indexes.json` | Los 7 índices compuestos |
+| `firestore.indexes.json` | Índices compuestos (**hoy ninguno**: `{ "indexes": [], "fieldOverrides": [] }`) |
 | `firestore.rules` | Reglas de seguridad (**congelado**) |
 
 La verificación **aborta** el despliegue, las pruebas de scripts y las de acceso
@@ -378,8 +424,14 @@ npm run integrity:update
 git diff integrity.manifest.json   # revisar y commitear a mano
 ```
 
-> Herramientas como `firebase init` pueden reescribir `firebase.json`. Este
-> chequeo lo detecta de inmediato en lugar de publicar sin cabeceras.
+> Herramientas como `firebase init` (`firebase init firestore`, o `firebase init`
+> completo) **descargan los índices existentes** y **reescriben
+> `firestore.indexes.json` sin preguntar**, antes de cualquier otra pregunta: en
+> la Fase 6 eso dejó el archivo con 4 índices y sin salto de línea final (ver
+> `docs/AUDITORIA-CORRECCIONES.md` §Bloque 1). **No se ejecuta `firebase init`
+> en este repositorio.** Si hiciera falta, responde **«No»** a «Overwrite?» y
+> comprueba `git status` + `npm run integrity:check` al terminar: el hash
+> detecta cualquier reescritura.
 
 El detalle completo, los riesgos residuales y los pasos manuales en la consola
 están en **[docs/SEGURIDAD.md](docs/SEGURIDAD.md)**.

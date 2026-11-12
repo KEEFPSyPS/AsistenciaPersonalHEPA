@@ -20,6 +20,7 @@ import {
   getDocs,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -250,7 +251,9 @@ describe('attendance_logs · valores límite y campos manipulados', () => {
 
   it('rechaza un ts distinto del sello del servidor', async () => {
     const kiosk = dbOf(contextForRole('kiosco'));
-    await assertFails(setDoc(doc(kiosk, 'attendance_logs', UUID), validLog({ ts: new Date() })));
+    // Instante fijo: `new Date()` puede coincidir con `request.time` del
+    // emulador y hacer pasar la escritura (causa de A-031).
+    await assertFails(setDoc(doc(kiosk, 'attendance_logs', UUID), validLog({ ts: Timestamp.fromMillis(0) })));
     await assertFails(setDoc(doc(kiosk, 'attendance_logs', UUID), validLog({ ts: Date.now() })));
   });
 

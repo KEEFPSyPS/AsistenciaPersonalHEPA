@@ -27,9 +27,18 @@ las reglas comparan el claim contra una lista cerrada.
 | `kiosk` | `persistentLocalCache` (IndexedDB, multi-pestaña) | Sesión del dispositivo; funciona sin conexión |
 | `admin` | `memoryLocalCache` (sin disco) | Sesión de administración, aislada del kiosco |
 
-Al cerrar sesión de administración se ejecuta `disposeAdminFirebase()`:
-termina Firestore, elimina la app y limpia las claves `hepaAdmin.*`. Así,
-iniciar sesión como admin en la tablet **no pisa** la sesión del kiosco.
+Cerrar la sesión de administración (`js/main.js`, acción `logout`) ejecuta
+`disposeAdminFirebase()`: termina Firestore, elimina la app y limpia las claves
+`hepaAdmin.*`. **No toca nada del kiosco**: ni su sesión, ni su índice local
+(`hepa.kioskIndex`), ni la sincronización de pendientes. Así, iniciar sesión
+como admin en la tablet **no pisa** la sesión del kiosco y salir del panel no
+deja al personal sin poder fichar. Lo único que sí borra todo lo local es
+**«Desvincular dispositivo»** (ver §6).
+
+> El texto anterior («Al cerrar sesión de administración se ejecuta
+> `disposeAdminFirebase()`») era correcto, pero la auditoría encontró que el
+> cierre de sesión **además** llamaba a `clearLocalIndex()` y `stopSyncLoop()`.
+> Corregido en el Bloque 2 (A-004).
 
 ### Configuración del dispositivo
 
@@ -43,28 +52,50 @@ volver a configurarlo.
 
 ## 2. Tabla de permisos
 
-| Recurso | admin | supervisor | kiosco | sin rol / anónimo |
-|---|:--:|:--:|:--:|:--:|
-| `employees` — `get` | ✅ | ✅ | ✅ (por código) | ❌ |
-| `employees` — `list` | ✅ | ✅ | ❌ | ❌ |
-| `employees` — crear/editar/borrar | ✅ | ❌ | ❌ | ❌ |
-| `employees/*/permisos` — read | ✅ | ✅ | ❌ | ❌ |
-| `employees/*/permisos` — write | ✅ | ❌ | ❌ | ❌ |
-| `employees/*/incapacidades` — read | ✅ | **❌** | ❌ | ❌ |
-| `employees/*/incapacidades` — write | ✅ | ❌ | ❌ | ❌ |
-| `attendance_logs` — `get` | ✅ | ✅ | ✅ (UUID) | ❌ |
-| `attendance_logs` — `list` | ✅ | ✅ | ❌ | ❌ |
-| `attendance_logs` — `create` | ✅ | ❌ | ✅ | ❌ |
-| `attendance_logs` — `update` / `delete` | **❌** | ❌ | ❌ | ❌ |
-| `attendance_corrections` — read | ✅ | ✅ | ❌ | ❌ |
-| `attendance_corrections` — `create` | ✅ | ❌ | ❌ | ❌ |
-| `attendance_corrections` — update/delete | ❌ | ❌ | ❌ | ❌ |
-| `audit_log` — read | ✅ | ❌ | ❌ | ❌ |
-| `audit_log` — `create` | ✅ | ❌ | ❌ | ❌ |
-| `audit_log` — update/delete | ❌ | ❌ | ❌ | ❌ |
-| `settings/kiosk_index` — read | ✅ | ✅ | ✅ | ❌ |
-| `settings/kiosk_index` — write | ✅ | ❌ | ❌ | ❌ |
-| Cualquier otra ruta | ❌ | ❌ | ❌ | ❌ |
+Esta tabla está contrastada **una por una** con `firestore.rules` (congelado) y
+con lo que la app hace de verdad. Las columnas son roles del **token**; un
+usuario sin `role` válido cae en «sin rol o rol desconocido» y no puede nada.
+
+| Recurso | Unidad de permiso en la regla | admin | supervisor | kiosco | sin rol / rol desconocido / anónimo |
+|---|---|:--:|:--:|:--:|:--:|
+| `employees/{code}` | `get` | ✅ | ✅ | ✅ | ❌ |
+| `employees` | `list` (consultas) | ✅ | ✅ | ❌ | ❌ |
+| `employees/{code}` | crear / editar / borrar | ✅ | ❌ | ❌ | ❌ |
+| `employees/{code}/permisos/{id}` | `read` (get o list) | ✅ | ✅ | ❌ (la regla no da acceso; el kiosco **sí** ve `permisosResumen` del documento) | ❌ |
+| `employees/{code}/permisos/{id}` | crear / editar / borrar | ✅ | ❌ | ❌ | ❌ |
+| `employees/{code}/incapacidades/{id}` | `read` (get o list) | ✅ | ❌ | ❌ | ❌ |
+| `employees/{code}/incapacidades/{id}` | crear / editar / borrar | ✅ | ❌ | ❌ | ❌ |
+| `attendance_logs/{uuid}` | `get` | ✅ | ✅ | ✅ | ❌ |
+| `attendance_logs` | `list` (consultas) | ✅ | ✅ | ❌ | ❌ |
+| `attendance_logs` | `create` | ✅ | ❌ | ✅ | ❌ |
+| `attendance_logs` | `update` / `delete` | ❌ | ❌ | ❌ | ❌ |
+| `attendance_corrections/{logId}` | `read` | ✅ | ✅ | ❌ | ❌ |
+| `attendance_corrections/{logId}` | `create` | ✅ | ❌ | ❌ | ❌ |
+| `attendance_corrections/{logId}` | `update` / `delete` | ❌ | ❌ | ❌ | ❌ |
+| `audit_log/{uuid}` | `read` | ✅ | ❌ | ❌ | ❌ |
+| `audit_log/{uuid}` | `create` | ✅ | ❌ | ❌ | ❌ |
+| `audit_log/{uuid}` | `update` / `delete` | ❌ | ❌ | ❌ | ❌ |
+| `settings/{docId}` | `get` (solo `docId == 'kiosk_index'`) | ✅ | ✅ | ✅ | ❌ |
+| `settings` | `list` | ✅ | ✅ | ❌ | ❌ |
+| `settings/kiosk_index` | crear / editar / borrar | ✅ | ❌ | ❌ | ❌ |
+| Cualquier otra ruta (`/{document=**}`) | todo | ❌ | ❌ | ❌ | ❌ |
+
+Lectura de la tabla frente a la versión anterior de este documento:
+
+- La versión previa daba por hecho que **`get` y `list` eran permisos
+  separados en todas las ramas**. La regla real usa `allow get`, `allow list` o
+  `allow read` según la rama (por ejemplo `attendance_corrections` usa `read`,
+  que cubre get y list), y esa es la unidad que se compara aquí.
+- La versión previa decía que el kiosco podía leer `employees` «por código» sin
+  decir que el `get` es **irrestricto** (cualquier `code` válido, no solo el que
+  va a usar) ni que el índice `settings/kiosk_index` entrega **todos** los
+  códigos. Eso es exactamente A-001 y está en §6.
+- **Supervisor no escribe nada**: ni personas, ni permisos, ni asistencias, ni
+  correcciones. La app esconde las acciones de escritura, pero aunque no lo
+  hiciera, la regla las niega.
+- **`employees` — crear/editar/borrar** es solo admin. La interfaz ofrece crear,
+  editar, desactivar y **eliminar** (papelera, con confirmación fuerte); las
+  tres escrituras las permite solo la regla de admin (ver §6.1).
 
 ### Decisiones de diseño documentadas
 
@@ -73,9 +104,12 @@ volver a configurarlo.
    obligatorio; el documento original **nunca se modifica ni se marca**.
    El panel muestra los anulados tachados con su motivo.
 2. **Una sola anulación por registro**: el id del documento en
-   `attendance_corrections` **es el mismo** que el `logId`. Un segundo
-   intento falla porque el documento ya existe (`setDoc` sobre un id ocupado
-   requiere `update`, y `update` está denegado).
+   `attendance_corrections` **es el mismo** que el `logId`. La app usa
+   `setDoc(doc(db, 'attendance_corrections', logId), {logId, motivo, by, ts})`.
+   La regla solo permite `create` (y niega `update`); Firestore ejecuta un
+   `setDoc` sobre un id **ya existente** como `write` sobre un documento
+   existente, que la regla evalúa como `update` → **denegado**. Por eso una
+   segunda anulación nunca sobrescribe la primera: el documento es inmutable.
 3. **No se exige `active == true` al crear una asistencia.** Un check hecho
    sin conexión antes de desactivar a la persona debe poder sincronizarse al
    volver la red. La app valida el estado en el momento del check con el
@@ -132,25 +166,23 @@ revisar la fecha y hora del dispositivo.
 
 ## 5. Cabeceras de seguridad (Hosting)
 
-`firebase.json` aplica a todas las rutas:
+Lo que **realmente** publica hoy `firebase.json` (estas líneas se copiaron del
+archivo; si divergen, el archivo manda y `npm run integrity:check` falla por el
+hash — ver A-014):
 
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self';
-  img-src 'self' data: blob:; font-src 'self';
-  connect-src 'self' https://firestore.googleapis.com
-              https://identitytoolkit.googleapis.com
-              https://securetoken.googleapis.com
-              https://firebaseappcheck.googleapis.com;
-  frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self';
-  frame-ancestors 'none'; upgrade-insecure-requests
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseappcheck.googleapis.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
 X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
-Strict-Transport-Security: max-age=31536000; includeSubDomains   (sin preload)
+Strict-Transport-Security: max-age=31536000; includeSubDomains
 X-Frame-Options: DENY
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 ```
+
+Además, `firebase.json` fija cachés: `/assets/**` → `immutable` un año,
+`/manifest.json` → `no-cache`, `/sw.js` → `no-store`.
 
 **Sin `'unsafe-inline'` en `style-src`.** Evidencia: la aplicación no usa
 ningún atributo `style=` ni `element.style.*`; el color del avatar y el sprite
@@ -163,11 +195,22 @@ solo los orígenes de Google necesarios (`https://www.google.com/recaptcha/`,
 
 ### Dependencias externas justificadas
 
-| Origen | Directiva | Motivo (con evidencia) |
+`connect-src` nombra **solo estos cuatro hosts**, sin comodines:
+
+| Origen | Directiva | Motivo |
 |---|---|---|
-| `https://apis.google.com` | `script-src` | El SDK de Authentication carga `apis.google.com/js/api.js` al inicializarse para el iframe de autenticación. Se comprobó en `@firebase/auth` (`gapiScript`, invocado desde `loadGapi` → `_openIframe` → `AuthEventManager.initAndGetManager`, que se ejecuta con `onAuthStateChanged`). Sin este origen, la consola registra un error de CSP y Lighthouse baja Buenas Prácticas a 92. |
-| `https://asistenciabecarioshepa.firebaseapp.com` | `frame-src` | Origen del iframe de autenticación del SDK. Sin él el mismo flujo falla. |
-| 4 hosts de Firebase | `connect-src` | Firestore, Auth (`identitytoolkit`), tokens (`securetoken`) y App Check. **Sin comodines.** |
+| `https://firestore.googleapis.com` | `connect-src` | SDK de Firestore (incluye el canal de escucha en streaming). |
+| `https://identitytoolkit.googleapis.com` | `connect-src` | Inicio de sesión de Firebase Authentication. |
+| `https://securetoken.googleapis.com` | `connect-src` | Renovación de tokens. |
+| `https://firebaseappcheck.googleapis.com` | `connect-src` | App Check (reCAPTCHA), cuando hay clave de sitio. |
+
+**La CSP actual NO incluye** `https://apis.google.com` en `script-src` ni
+`https://asistenciabecarioshepa.firebaseapp.com` en `frame-src`. Una versión
+anterior de este documento afirmaba lo contrario; la causa de que hoy funcione
+sin ellos es que `js/firebase.js` usa `initializeAuth` **sin**
+`popupRedirectResolver`, de modo que el SDK no carga el iframe de Google. **No
+los añadas «para arreglarlo»**: abrirían `script-src` y `frame-src` a un
+tercero sin necesidad.
 
 No se permite `cloudfunctions.net` (la app no usa Cloud Functions) ni ningún
 comodín.
@@ -177,29 +220,32 @@ comodín.
 ## 6. Riesgos residuales
 
 Estos riesgos **se aceptan conscientemente** y se documentan para que la
-decisión sea explícita:
+decisión sea explícita. La tercera columna dice lo que **permite detectar** el
+problema (no siempre lo impide: por eso son residuales) y la cuarta, lo que
+**impide o limita** el daño hoy.
 
-| Riesgo | Impacto | Mitigación actual | Mitigación futura |
+| Riesgo | Impacto | Detectable con | Limita el daño (hoy) |
 |---|---|---|---|
-| **Quien conozca un código puede fichar por otra persona** | Un registro falso con el código de otro | Anti-duplicado de 60 s, bloqueo tras 5 intentos, auditoría y panel de anulaciones | Foto en el kiosco, segundo factor (PIN personal) |
-| **Una cuenta de kiosco comprometida** puede crear registros para personas existentes | Registros falsos dentro de los límites de tiempo | Cuenta por dispositivo revocable (`claims --clear`), `deviceId` en cada registro, límites de `clientTs` | Rotación de credenciales, App Check en enforce |
-| Reloj del dispositivo manipulado | Hora del check alterada hasta 5 min | Ventana de ±5 min y −30 días; `ts` siempre del servidor | Sincronización NTP del dispositivo |
-| Administrador malicioso | Puede borrar personas (no asistencias) | Asistencias inmutables; todo en `audit_log` con `actorUid` | Doble aprobación para bajas |
-| `localStorage` del kiosco contiene nombres | Fuga con acceso físico al dispositivo | Solo `code`, nombre corto y `active`; se borra al cerrar sesión | Cifrado del índice |
-| App Check en monitor | No bloquea clientes no oficiales | Se planea pasar a enforce | Activar enforce (§8.6) |
+| **Quien conozca un código puede fichar por otra persona** | Un registro falso con el código de otro | Panel de anulaciones (`attendance_corrections`) y `audit_log`; el `origin` dice si fue QR o tecleado | Anti-duplicado de 60 s por persona y acción (`hepa.counters` local), bloqueo tras 5 intentos fallidos; el registro nunca se borra, se anula con motivo |
+| **Una cuenta de kiosco comprometida** puede crear registros para personas existentes | Registros falsos dentro de los límites de tiempo | `deviceId` en cada registro y `createdBy`; vista de anomalías (Bloque 6) | Cuenta por dispositivo revocable (`claims --clear`), ventana de `clientTs` (−30 días … +5 min) y `ts` del servidor |
+| **El kiosco puede enumerar el personal** | Nombres, cargos y códigos visibles con la cuenta del dispositivo | — (**no es detectable**: es lectura legítima según la regla) | `list` de `employees` denegado al kiosco; **A-001** propone quitarle el `get` (Bloque 5, pendiente de aprobación) |
+| Reloj del dispositivo manipulado | Hora del check alterada hasta 5 min | Aviso de reloj en el kiosco (Bloque 2, A-016) y `clientTs` fuera de la ventana rechazado por la regla | `ts` siempre del servidor; ventana de −30 días … +5 min |
+| Administrador malicioso | Puede borrar personas (**no** asistencias) | `audit_log` con `actorUid`, `actorEmail` y `targetPath` | Asistencias inmutables; la interfaz no ofrece borrar personas |
+| `localStorage` del kiosco contiene nombres cortos | Fuga con acceso físico al dispositivo | — (solo se nota al desvincular: los datos desaparecen) | Solo `code`, nombre corto y `active`; el índice **caduca a los 30 días** y «Desvincular dispositivo» borra todo lo local (Bloque 2) |
+| App Check en modo *monitor* | No bloquea clientes no oficiales | Métricas de App Check en la consola | Se planea pasar a *enforce* (§8.6) |
 
 **Riesgos ya resueltos:** nadie sin rol puede leer o escribir; nadie puede
 modificar ni borrar asistencias, correcciones ni auditoría; las incapacidades
 solo las ve un admin.
 
-### Desactivar vs. eliminar una persona
+### 6.1 Desactivar vs. eliminar una persona
 
 Son dos acciones **distintas** y la interfaz las presenta así:
 
 | Acción | Cuándo usarla | Qué ocurre |
 |---|---|---|
 | **Desactivar** (interruptor de la tarjeta) | Es la acción **normal** cuando alguien deja de trabajar o está de baja temporal. | La persona queda `active: false` en Firestore y en el índice del kiosco. El kiosco deja de aceptar nuevos checks suyos. **Su historial, permisos e incapacidades se conservan.** Se pide confirmación (no destructiva). |
-| **Eliminar** (botón de papelera, solo admin) | Solo para altas erróneas o duplicados. | Se borra el documento y sus subcolecciones. **Los checks pendientes de sincronizar de esa persona serán RECHAZADOS** al reconectar (la regla exige que la persona exista). **Su historial de asistencias queda sin ficha** (los registros se conservan, pero el nombre solo está en la copia del momento). Se pide una **confirmación fuerte** con el texto de consecuencias. |
+| **Eliminar** (papelera de la tarjeta, visible solo para admin) | Solo para altas erróneas o duplicados. | Se borra el documento y sus subcolecciones en lotes (Bloque 2, A-028). **Los checks pendientes de sincronizar de esa persona serán RECHAZADOS** al reconectar (la regla exige que la persona exista). **Su historial de asistencias queda sin ficha** (los registros se conservan, pero el nombre solo está en la copia del momento). Se pide una **confirmación fuerte** con el texto de consecuencias. |
 
 **Nota técnica:** los registros ya guardados no se pierden al eliminar a la
 persona: `attendance_logs` guarda `personName` y `personRole` como copia del

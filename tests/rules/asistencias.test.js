@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc,
+  collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, Timestamp, updateDoc,
 } from 'firebase/firestore';
 import {
   assertFails,
@@ -106,7 +106,15 @@ describe('crear asistencias', () => {
 
   it('rechaza si ts no es el sello del servidor', async () => {
     const db = dbFor(contextFor('kiosco'));
-    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({ ts: new Date() })));
+    // Instante fijo: `new Date()` puede caer en el mismo milisegundo que
+    // `request.time` del emulador y hacer pasar la escritura (misma causa que
+    // A-031, corregida en la prueba de audit_log).
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({ ts: Timestamp.fromMillis(0) })));
+  });
+
+  it('rechaza un ts numérico (no es un Timestamp)', async () => {
+    const db = dbFor(contextFor('kiosco'));
+    await assertFails(setDoc(doc(db, 'attendance_logs', UUID), validLog({ ts: Date.now() })));
   });
 
   it('rechaza un clientTs en el futuro lejano (reloj mal configurado)', async () => {
@@ -378,7 +386,11 @@ describe('auditoría (audit_log)', () => {
       action: 'employee.update',
       targetPath: 'employees/HEPA-101',
       changedFields: ['name'],
-      ts: new Date(),
+      // Un instante FIJO, nunca `new Date()`: si el reloj del cliente cae en el
+      // mismo milisegundo que `request.time` del emulador, la regla
+      // `isServerTimestamp` se cumple y la escritura se acepta (A-031: era la
+      // única prueba intermitente de la suite).
+      ts: Timestamp.fromMillis(0),
     }));
   });
 
