@@ -251,3 +251,105 @@ inactividad con «Seguir», texto del código bloqueado y cola de rechazados.
 ### 2.4 Commit del Bloque 2
 
 Un commit, `Bloque 2 (uso diario): sesión, reloj, pestaña única, reintento y datos locales`.
+
+---
+
+## Hallazgo de consola — las reglas estrictas YA están en producción
+
+**Dato aportado por el responsable** (nadie de este entorno consultó la consola):
+el historial de reglas de Firestore del proyecto real muestra una versión
+publicada el **8-nov-2026 a las 9:49 p.m.** cuyo encabezado es
+«REGLAS DE PRODUCCIÓN — Sistema de Control de Asistencia HEPA», y dos
+versiones anteriores a las **9:46 p.m.**
+
+Todo el análisis de este apartado es **local** (historial de la shell, git y los
+archivos del repositorio). No se contactó con ningún servicio ni se desplegó
+nada.
+
+### H1.1 Qué comando pudo publicar esas reglas y con qué versión del archivo
+
+**Comando:** `firebase deploy --only firestore` (línea **6229** del historial de
+PowerShell de la Fase 6), ejecutado **sin `--project`**. En ese momento
+`.firebaserc` tenía el alias `"default": "asistenciabecarioshepa"`, así que la
+CLI apuntó **en silencio a producción**. La línea **6230** siguiente
+(`firebase deploy --only hosting,firestore`) habría reintentado lo mismo.
+
+**Versión del archivo:** el `firestore.rules` que había **en disco** a esa hora.
+Todo el trabajo de la Fase 6 se hizo en rama y **no se confirmó hasta el día
+siguiente** (el commit `5ce3166` es del **9-nov a las 09:00**, ~11 h después), y
+entre `bcd1783` (Bloque 0) y `5ce3166` **no hay ningún commit** que cambie
+`firestore.rules` (`git diff bcd1783 HEAD -- firestore.rules` → vacío). Por
+tanto la versión publicada es la del **commit `bcd1783` (Bloque 0), idéntica a
+la de `HEAD`**.
+
+| Prueba local | Resultado |
+|---|---|
+| Encabezado | `git show 5ce3166:firestore.rules` y `bcd1783:firestore.rules` → `*  REGLAS DE PRODUCCIÓN — Sistema de Control de Asistencia HEPA` |
+| Commits entre el Bloque 0 y el de integridad | `git log --no-merges 1aa5af2..5ce3166` → los 15 commits del 8-nov; ninguno toca `firestore.rules` |
+| Horas | `git log --date=format:'%H:%M:%S'` → último commit de la Fase 6 antes de la publicación: `fd8e872` 22:11 |
+| Historial de la shell | 6229 `firebase deploy --only firestore` · 6230 `firebase deploy --only hosting,firestore` |
+| Hora local vs. consola | 22:11 (hora local del commit) y 21:49 (consola) están a 22 min; **no cuadra con la hora local**. Con **UTC−6** (husos de México que no son el centro) coincidiría. Se deja como **SUPUESTO**: no se puede comprobar la zona horaria de la consola desde aquí. |
+
+> ⚠️ **Lo más importante para la decisión:** como `HEAD` y `bcd1783` producen el
+> **mismo** `firestore.rules`, **no hay ningún cambio de reglas «del Bloque 0 u
+> otros» que falte en producción**. Lo que falta es todo lo **posterior** al
+> Bloque 0 en el código de la app y, si se aprueba, el **Bloque 5**. Se
+> confirmará con el diff cuando exista `rules-backup/PUBLICADAS-2026-11-08.rules`.
+
+**¿El mismo deploy pudo subir índices y hosting?**
+
+- **Índices: sí, los dos.** `--only firestore` publica reglas **e índices**
+  (`firebase.json` → `"firestore": { "rules": ..., "indexes": ... }`). El archivo
+  de disco en ese momento tenía **7** índices (el `4` del que hablaba la
+  auditoría apareció **después**, cuando `firebase init firestore` lo reescribió
+  con el resultado descargado del servidor). Además, `firebase init firestore
+  --project demo-hepa` (historial del 9-nov, líneas 6184-6185) descarga los
+  índices **existentes** y los volcó en el archivo: con que en ese momento
+  hubiera **4**, el proyecto real tenía **4**. Eso explica tu «posiblemente 4».
+  **Es una deducción, no una lectura de la consola**.
+- **Hosting: no.** `--only firestore` no toca Hosting. La línea 6230 sí incluía
+  `hosting`, pero el sitio sigue mostrando «Site Not Found» (lo confirmas tú):
+  o esa orden falló, o nunca llegó a publicarse el contenido.
+- **Storage: no** (no estaba en `--only`).
+
+**Qué quedó publicado (consecuencias operativas):**
+
+1. Las reglas estrictas rigen desde el 8-nov: la app **anterior** (proveedor
+   anónimo) dejó de poder leer y escribir en sus rutas.
+2. Los permisos del cliente y las reglas apuntan al **mismo modelo**, pero el
+   **hosting nuevo no está publicado**: la app actual no se puede usar desde el
+   dominio del proyecto (solo en local o desde otra dirección).
+3. Hay índices declarados en el servidor que quizá no existan si el deploy se
+   interrumpió: `npm run verify:prod` lo dirá cuando se autorice su ejecución.
+
+### H1.2 Comparación con `rules-backup/PUBLICADAS-2026-11-08.rules`
+
+**Estado: pendiente de que exista el archivo.** Hoy `rules-backup/` solo tiene
+`README.md`. Cuando lo guardes:
+
+```bash
+# 1) La diferencia real:
+git --no-pager diff --no-index -- firestore.rules rules-backup/PUBLICADAS-2026-11-08.rules
+
+# 2) Igualdad ignorando espacios:
+npm run rules:compare -- rules-backup/PUBLICADAS-2026-11-08.rules
+```
+
+Interpretación esperada según H1.1:
+
+| Resultado | Qué significa | Acción |
+|---|---|---|
+| **Idénticas** (salvo espacios o el comentario de cabecera) | Lo publicado es `bcd1783`/`HEAD`: no falta ningún cambio del Bloque 0 | Nada; el Bloque 5 decide si se publica algo nuevo |
+| Distintas solo en comentarios | Mismo comportamiento | Documentar y seguir |
+| Distintas en líneas `allow …` | La versión publicada tenía más (¿edición desde la consola?) o faltan cambios posteriores | **No publicar nada** hasta identificar cada bloque con el historial de la consola |
+
+### H1.3 Commits de este hallazgo
+
+- `Endurecer .firebaserc y guard-deploy (causa de la publicacion accidental)`:
+  quita el alias `default`, prohíbe `--force`/`-f`/`--non-interactive`, rechaza
+  `firebase.json` con `force`, detecta copias sueltas y avisa del borrado de
+  índices; 12 pruebas en `tests/guard-deploy.test.js`.
+- `Publicacion del 8-nov: documentacion y barreras`: reescribe
+  `docs/DESPLIEGUE.md`, `docs/SEGURIDAD.md`, `rules-backup/README.md` y
+  `README.md` con el estado real, la reversión solo hacia versiones estrictas, la
+  nueva ventana, la política de índices y el resultado esperado de `verify:prod`.

@@ -173,14 +173,30 @@ proyecto y viceversa. Además:
 
 - `scripts/build.mjs` borra la carpeta de salida y verifica que el artefacto no
   contenga señales del modo contrario.
-- `scripts/guard-deploy.mjs` reconstruye desde cero, revisa `dist/` y exige la
-  bandera `--confirmo-despliegue-a-produccion` antes de publicar.
-- `.firebaserc` tiene el alias `production` → `asistenciabecarioshepa`.
+- `scripts/guard-deploy.mjs` reconstruye desde cero, revisa `dist/`, pasa siempre
+  `--project` explícito, **rechaza `--force`/`-f`/`--non-interactive`** (podrían
+  borrar índices) y exige la bandera `--confirmo-despliegue-a-produccion`.
+- `.firebaserc` tiene **solo** el alias `production` → `asistenciabecarioshepa`.
+  **No hay alias `default`**: un `firebase deploy` a secas **falla** en lugar de
+  publicar en producción sin querer.
 
 ## 6. Cómo desplegar
 
-Lee antes **[docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)**: contiene la ventana de
-cambio, las pruebas de humo, la reversión y el procedimiento paso a paso.
+Lee antes **[docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)**: contiene el **estado real
+de producción**, la ventana de cambio, las pruebas de humo, la reversión y el
+procedimiento paso a paso.
+
+**Estado real (8-nov-2026):**
+
+| Elemento | Estado |
+|---|---|
+| Reglas de Firestore | **Ya publicadas y estrictas** (historial de la consola, 8-nov 21:49) |
+| Hosting | **Sin publicar** («Site Not Found») |
+| Índices | **Posiblemente 4** en producción; el repositorio declara `[]` |
+
+Por eso la ventana pendiente es **publicar hosting** (+ reglas actualizadas si se
+aprueba el Bloque 5) y **decidir los índices**: si la CLI pregunta si quiere
+borrarlos, la respuesta es **NO**.
 
 Resumen:
 
@@ -190,6 +206,11 @@ npm run deploy:prod -- --confirmo-despliegue-a-produccion
 ```
 
 El script pide la bandera explícita: es la protección contra publicar por error.
+**Nunca** ejecutes `firebase deploy` a secas ni con `--force`.
+
+> **Reversión:** solo hacia versiones **estrictas** (historial de reglas de la
+> consola o `rules-backup/PUBLICADAS-2026-11-08.rules`). Nunca se vuelve a reglas
+> abiertas ni a las del prototipo. Ver `rules-backup/README.md`.
 
 | `npm run verify:access` | Verifica el modelo de acceso contra el emulador |
 | `npm run test:scripts` | Pruebas de los scripts de respaldo y limpieza (emulador) |
@@ -197,6 +218,7 @@ El script pide la bandera explícita: es la protección contra publicar por erro
 | `npm run integrity:check` | Verifica cabeceras de Hosting, índices y hashes aprobados |
 | `npm run integrity:update` | **Solo el responsable**: actualiza los hashes tras aprobar un cambio |
 | `npm run verify:prod` | **Solo lectura**: reglas publicadas, claims e índices |
+| `npm run rules:compare` | Compara las reglas publicadas (copia de la consola) con `firestore.rules` |
 | `npm run claims` | Asigna el rol (claim) a una cuenta |
 
 ## 7. Cuentas: admin, supervisor y kiosco

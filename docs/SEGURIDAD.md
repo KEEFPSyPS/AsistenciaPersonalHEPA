@@ -280,8 +280,9 @@ y el bloqueo por intentos que ya aplica Firebase Auth.
 ### 8.1 Cuentas de Authentication
 
 - [ ] **Authentication → Sign-in method → Correo/contraseña: habilitar.**
-- [ ] **Deshabilitar el proveedor Anónimo.** La app ya no lo usa; dejarlo
-      activo permitiría crear identidades sin control.
+- [ ] **Deshabilitar el proveedor Anónimo.** La app ya no lo usa y las reglas
+      publicadas (estrictas desde el 8-nov) no le dan acceso a nada, así que
+      desactivarlo **no rompe nada**; quedan menos identidades que crear.
 - [ ] Crear las cuentas:
   - Admin: una por persona responsable.
   - Supervisor: una por supervisor.
@@ -369,56 +370,78 @@ npm run claims -- --email admin@hepa.mx --show
 (`asistenciabecarioshepa`). Los datos antiguos de ese proyecto **no se migran ni
 se borran**: quedan donde están e inaccesibles para las reglas nuevas.
 
+> **Estado real (8-nov-2026, historial de la consola):** las **reglas estrictas
+> ya están publicadas** (se publicaron por accidente con
+> `firebase deploy --only firestore` sin `--project`; ver
+> `AUDITORIA-CORRECCIONES.md`). El **hosting no está publicado** («Site Not
+> Found») y los **índices** son «posiblemente 4» (a confirmar). Por tanto las
+> etapas 2 y 4 cambian: ya **no** existe la opción de «volver a las reglas
+> anteriores» porque no hay reglas permisivas publicadas que recuperar.
+
 ### Etapa 1 — Antes de la ventana (sin riesgo)
 
-1. Copiar las reglas vigentes a `rules-backup/` (ver el README de esa carpeta).
+1. Copiar la **versión publicada** (estricta) a `rules-backup/PUBLICADAS-2026-11-08.rules`
+   y compararla con `npm run rules:compare` (ver el README de esa carpeta).
 2. `node scripts/backup-export.mjs --confirmo-respaldo-de-produccion --out respaldos`.
 3. Crear las cuentas de Authentication y asignar claims (`npm run claims`).
-   El **proveedor anónimo sigue ACTIVO** hasta el final.
-4. `npm run test && npm run test:rules && npm run verify:access`.
+   El **proveedor anónimo** puede seguir activo: con reglas estrictas **no da
+   acceso a nada**.
+4. `npm test && npm run test:rules && npm run verify:access`.
 5. `npm run verify:prod` (cuando exista autorización para consultar metadatos).
+   Antes de la ventana se acepta «DIFERENCIA» en reglas si hay cambios del
+   Bloque 5 sin publicar; lo que no puede pasar es publicar hosting con reglas
+   viejas.
 
-### Etapa 2 — La ventana (reglas + índices + hosting JUNTOS)
+### Etapa 2 — La ventana (publicar hosting + reglas actualizadas + decisión de índices)
 
-**Si se despliega primero el hosting**, la app nueva necesita las reglas nuevas.
-**Si se despliega primero las reglas**, la app **anterior** (anónima) deja de
-funcionar de inmediato. Por eso van en la misma operación:
+El hosting nuevo **necesita** las reglas publicadas (ya lo están). Si el Bloque 5
+está aprobado, las reglas nuevas se publican **en la misma operación** que el
+hosting:
 
 ```powershell
 npm run deploy:prod -- --confirmo-despliegue-a-produccion
 npm run verify:prod
-# prueba de humo de 10 minutos (ver docs/DESPLIEGUE.md §3.5)
+# prueba de humo de 10 minutos (ver docs/DESPLIEGUE.md §2.5)
 ```
+
+**Índices:** con `firestore.indexes.json` en `[]` y 4 índices en producción,
+`firebase deploy` preguntará si los borra. La respuesta es **NO** y **nunca**
+`--force` (el guard lo rechaza). Si se decide conservarlos, se publica solo
+`hosting` + `firestore:rules`.
 
 ### Etapa 3 — Cierre
 
 1. `node scripts/cleanup-test-data.mjs --confirmo-borrado-de-pruebas`.
 2. Configurar cada tablet con su cuenta de kiosco.
-3. **Desactivar el proveedor anónimo** (solo cuando todo lo anterior funcione).
+3. **Desactivar el proveedor anónimo** cuando todo funcione (ya no aporta nada y
+   reduce superficie).
 4. App Check: dejarlo en **monitor** y pasar a *Enforce* días después.
 
-### Etapa 4 — Reversión
+### Etapa 4 — Reversión (SOLO hacia versiones estrictas)
 
 | Qué | Cómo | Tiempo |
 |---|---|---|
-| Hosting | `firebase hosting:rollback --project asistenciabecarioshepa` | inmediato |
-| Reglas | Republicar la copia de `rules-backup/` con `firebase deploy --only firestore:rules` | minutos |
+| Hosting | `firebase hosting:disable --project asistenciabecarioshepa` (no hay versión anterior) o `firebase hosting:rollback` si existiera | inmediato |
+| Reglas | **Historial de la consola** → restaurar la última versión **estricta** (8-nov 21:49) o `firebase deploy --only firestore:rules --project asistenciabecarioshepa` con `rules-backup/PUBLICADAS-2026-11-08.rules` | minutos |
 | Claims | `npm run claims -- --email … --clear` | segundos |
 | Datos | Reimportar desde `respaldos/<fecha>/` con el Admin SDK | según volumen |
 
-> El proveedor anónimo **sigue activo**, así que la app anterior vuelve a
-> funcionar sin más cambios tras la reversión.
+> **Prohibido como reversión:** publicar reglas permisivas, reabrir la base,
+> reponer las reglas del prototipo o usar `--force` (borraría índices).
 
 ---
 
 ## 10. Verificación automática
 
 ```powershell
-npm run test          # 89 pruebas unitarias
-npm run test:rules    # 90 pruebas de reglas contra el emulador
-npm run verify:access # 21 comprobaciones del modelo de acceso (emulador)
-npm run test:all      # ambas suites
-node scripts/guard-deploy.mjs hosting   # debe ABORTAR sin la bandera
+npm test              # pruebas unitarias (incluye el guard de despliegue)
+npm run test:rules    # pruebas de reglas contra el emulador
+npm run verify:access # comprobaciones del modelo de acceso (emulador)
+npm run test:browser  # pruebas en Chromium sobre el build de emuladores
+npm run test:all      # unitarias + reglas
+node scripts/guard-deploy.mjs hosting              # ABORTA sin la bandera
+node scripts/guard-deploy.mjs firestore --force    # ABORTA: --force prohibido
+npm run rules:compare -- rules-backup/PUBLICADAS-2026-11-08.rules   # si existe
 ```
 
 Las pruebas de reglas y `verify:access` cubren: sin autenticación (todo

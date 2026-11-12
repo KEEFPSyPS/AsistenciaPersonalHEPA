@@ -4,11 +4,14 @@ Proyecto único: **`asistenciabecarioshepa`** · Sitio: <https://asistenciabecar
 
 > ⚠️ **Nada de este documento se ejecuta sin autorización explícita del responsable.**
 > Los comandos contra producción están protegidos por `scripts/guard-deploy.mjs`,
-> que exige la bandera `--confirmo-despliegue-a-produccion`, reconstruye el
-> artefacto desde cero y verifica que no contenga señales del modo emulador.
+> que exige la bandera `--confirmo-despliegue-a-produccion`, el proyecto
+> explícito (`--project`, nunca el alias `default`), reconstruye el artefacto
+> desde cero, verifica que no contenga señales del modo emulador y **rechaza
+> `--force`, `-f` y `--non-interactive`** (podrían borrar índices).
 
 **Índice**
 
+0. [Estado REAL de producción](#0-estado-real-de-producción-a-8-nov-2026-dato-de-la-consola)
 1. [Antes de la ventana de cambio](#1-antes-de-la-ventana-de-cambio)
 2. [La ventana de cambio](#2-la-ventana-de-cambio)
 3. [Verificación posterior al despliegue](#3-verificación-posterior-al-despliegue)
@@ -16,6 +19,37 @@ Proyecto único: **`asistenciabecarioshepa`** · Sitio: <https://asistenciabecar
 5. [Reversión](#5-reversión)
 6. [Ramas y versión](#6-ramas-y-versión)
 7. [Resumen de comandos](#7-resumen-de-comandos)
+
+---
+
+## 0. Estado REAL de producción (a 8-nov-2026, dato de la consola)
+
+| Elemento | Estado | Fuente |
+|---|---|---|
+| **Reglas de Firestore** | **Publicadas y ESTRICTAS** («REGLAS DE PRODUCCIÓN — Sistema de Control de Asistencia HEPA»), versión del **8-nov 21:49** y dos anteriores del 21:46 | Historial de reglas de la consola (aportado por el responsable) |
+| **Hosting** | **No publicado**: el sitio muestra «Site Not Found» (pendiente de que el responsable lo confirme en la consola) | Observación del responsable |
+| **Índices** | **Posiblemente 4** en producción; el repositorio declara `[]` | Deducción del historial (`firebase init firestore` descarga los existentes): **SUPUESTO** hasta ejecutar `verify:prod` |
+| **Datos** | Los de la app anterior, intactos (el despliegue de reglas no toca datos) | — |
+
+**Cómo se publicaron las reglas:** `firebase deploy --only firestore` **sin
+`--project`**, del historial de la Fase 6. `.firebaserc` tenía el alias
+`default` y la CLI apuntó en silencio a producción. Ese comando publica **reglas
+e índices**; **no** toca Hosting. Análisis completo:
+[`AUDITORIA-CORRECCIONES.md`](AUDITORIA-CORRECCIONES.md) → «Hallazgo de consola».
+
+**Lo que esto cambia en este documento:**
+
+1. Ya **no** hay «reglas anteriores» a las que volver. **Revertir nunca**
+   significa reabrir la base ni reponer las reglas del prototipo: se corrige
+   hacia adelante o se vuelve a la última versión **ESTRICTA** del historial.
+2. La **ventana pendiente** es: **publicar hosting**, **publicar las reglas
+   actualizadas (tras el Bloque 5, si se aprueba)** y **decidir los índices**.
+3. Hasta esa ventana, `npm run verify:prod` **debe** decir que las reglas
+   publicadas **no** coinciden con las locales si falta el Bloque 5 (o coincidir
+   si no hay cambios pendientes). Ambos resultados son informativos; el fallo
+   real sería un hosting publicado con reglas sin publicar.
+4. `.firebaserc` ya **no tiene alias `default`** y `guard-deploy` **rechaza
+   `--force`**, `-f` y `--non-interactive`: no se puede repetir el accidente.
 
 ---
 
@@ -65,11 +99,12 @@ firebase projects:buckets:list --project asistenciabecarioshepa
 > observado de la CLI, no garantizado por contrato): `firebase deploy` procesa
 > los destinos en secuencia y **no hace rollback automático** de los ya
 > publicados. Si publica `hosting` y después falla `firestore`, el sitio nuevo
-> queda arriba con las reglas antiguas. Por eso este documento indica desplegar
-> `hosting` + `firestore` **en el mismo comando** y verificar inmediatamente
-> después. Si algo falla a medias, ver la sección 5.
+> queda arriba con **las reglas que ya estaban publicadas** (las estrictas del
+> 8-nov, no las del prototipo: eso es la ventaja del estado actual). Aun así,
+> este documento indica desplegar `hosting` + `firestore` **en el mismo comando**
+> y verificar inmediatamente después. Si algo falla a medias, ver la sección 5.
 
-### 1.3 Índices compuestos: hoy **no hay ninguno**
+### 1.3 Índices compuestos: el repositorio declara **ninguno**
 
 `firestore.indexes.json` está en su forma canónica y **no declara índices
 compuestos**:
@@ -90,36 +125,72 @@ incompleto:
 
 Los índices que aparecían antes en este documento (`dayKey`, `personId`,
 `origin`, `deviceId`, `permisos.fecha`, `incapacidades.inicio`,
-`audit_log.ts`) eran una **propuesta** que nunca se desplegó ni se usó. Si en
-el futuro una consulta pasa a filtrar en Firestore (por ejemplo el reporte por
-rango de fechas propuesto en A-025), se añade **solo ese** índice al archivo,
-se sube `EXPECTED_INDEXES` en `scripts/integrity-check.mjs`, se ejecuta
-`npm run integrity:update` y se despliega con días de antelación:
+`audit_log.ts`) eran una **propuesta**. La versión que llegó a publicarse el
+8-nov (publicada por `firebase deploy --only firestore`) tenía **siete**. Hoy el
+repositorio declara **cero**. Si en el futuro una consulta pasa a filtrar en
+Firestore (por ejemplo el reporte por rango de fechas propuesto en A-025), se
+añade **solo ese** índice al archivo, se sube `EXPECTED_INDEXES` en
+`scripts/integrity-check.mjs`, se ejecuta `npm run integrity:update` y se
+despliega con días de antelación.
 
-```bash
-firebase deploy --only firestore:indexes --project asistenciabecarioshepa
+### Índices en producción: la pregunta de la CLI y la regla del NO
+
+En producción hay **posiblemente 4** índices (deducción del historial; a
+confirmar con `verify:prod`). Como `firestore.indexes.json` declara **cero**,
+`firebase deploy` **preguntará si quiere BORRARLOS**:
+
+```
+? Would you like to delete these indexes? ...
 ```
 
-> ⚠️ **Si la CLI pregunta si quieres borrar índices existentes, responde NO.**
-> Un «sí» eliminaría índices que la app anterior podría estar usando.
+**La respuesta es SIEMPRE `NO`.** Y además:
 
-> **SUPUESTO (nunca comprobado):** no se ha consultado la consola del proyecto
-> real. Si allí existen índices creados a mano, este despliegue **no los toca**
-> mientras no se acepte borrarlos.
+- **Nunca `--force`** (ni `-f`, ni `--non-interactive`). `guard-deploy` los
+  **rechaza** y, si se invocara la CLI a mano, `--force` borra sin preguntar.
+- Si la CLI no deja continuar sin responder, **cancela** (Ctrl+C) y consulta con
+  el responsable: significa que los índices declarados y los desplegados no
+  cuadran, y eso se resuelve **en la ventana**, no a la carrera.
+- **Decisión de índices en la ventana** (elegir una):
+  1. **Dejarlos como están** (no desplegar `firestore:indexes`): basta con
+     publicar `hosting` + `firestore:rules`.
+  2. **Declararlos** en `firestore.indexes.json` **antes** de desplegar (con
+     `npm run verify:prod` para ver cuáles hay) y publicarlos: así la CLI no
+     pregunta nada y queda documentado.
+  3. **Borrarlos a propósito** (solo si el responsable lo decide): es un cambio
+     destructivo y nunca se hace con `--force` a ciegas.
 
-### 1.4 Guardar las reglas actuales (para poder revertir)
+> **SUPUESTO:** no se ha consultado la consola del proyecto real. Los «4» salen
+> del historial (`firebase init firestore` vuelca los índices existentes del
+> servidor en el archivo) y de tu confirmación; se cerrará con `verify:prod`.
 
-1. Abre **Firebase Console → Firestore Database → pestaña «Reglas»**.
-2. Selecciona **todo** el texto del editor y cópialo.
-3. Pégalo en `rules-backup/REGLAS-ANTERIORES-AAAA-MM-DD.rules` (se guarda en el
+### 1.4 Guardar la versión ESTRICTA publicada (para poder comparar y revertir)
+
+Ya hay reglas publicadas y son las estrictas. Lo que falta es **tenerlas en el
+repositorio** para comparar y para poder volver a ellas:
+
+1. Abre **Firebase Console → Firestore Database → pestaña «Reglas» → Historial**.
+2. Abre la versión publicada (8-nov **21:49**, la del encabezado «REGLAS DE
+   PRODUCCIÓN — …») y **copia todo** el texto.
+3. Pégalo en `rules-backup/PUBLICADAS-2026-11-08.rules` (se guarda en el
    repositorio; no contiene secretos).
+4. Compara con el repositorio:
 
-Ese archivo es la vía principal de reversión.
+```bash
+npm run rules:compare -- rules-backup/PUBLICADAS-2026-11-08.rules
+```
+
+- **Idénticas** → lo publicado es el `firestore.rules` del repositorio (commit
+  `bcd1783`/`HEAD`). No falta ningún cambio de reglas del Bloque 0.
+- **Distintas** → el script lista los `allow` que solo están en uno de los dos.
+  **No se publica nada** hasta entender cada diferencia con el historial.
+
+**Ese archivo (o la versión estricta del historial) es la ÚNICA vía de
+reversión.** Nunca las reglas del prototipo.
 
 ### 1.5 Historial de versiones de Hosting (primera publicación)
 
-⚠️ **Esta es la primera publicación, así que NO hay versión anterior.** El
-historial estará vacío y `firebase hosting:rollback` **no aplicará**.
+⚠️ **Hosting no está publicado**: el sitio muestra «Site Not Found», así que el
+historial de releases estará vacío y `firebase hosting:rollback` **no aplicará**.
 
 Antes de la ventana, entra en **Firebase Console → Hosting → pestaña «Release
 history»** y confirma:
@@ -185,22 +256,31 @@ Ejecuta el verificador **antes** de la ventana:
 npm run verify:prod
 ```
 
-**Resultado esperado: que reporte que las reglas publicadas NO coinciden con
-`firestore.rules`.** Eso es lo correcto ahora (en producción siguen las reglas
-anteriores) y demuestra que la herramienta compara de verdad.
+**Qué se espera HOY (antes de la ventana):**
 
-- ✅ Si dice **«FALLA — DIFERENCIA con las reglas locales»**, la herramienta
-  funciona: detecta que las reglas del repositorio aún no están publicadas.
-- ⛔ Si dijera que **sí coinciden** antes de desplegar, algo va mal: el proyecto
-  apuntado no es el esperado o las reglas ya estaban publicadas.
+| Situación | Resultado de «Reglas publicadas coinciden» | ¿Es un problema? |
+|---|---|---|
+| El repositorio **no** ha cambiado `firestore.rules` (sin Bloque 5) | **OK — coinciden** | No: lo publicado es la misma versión estricta del repositorio |
+| El repositorio tiene el **Bloque 5** aprobado y sin publicar | **FALLA — DIFERENCIA con las reglas locales** | **No**: es lo correcto hasta la ventana. Lo que NO puede pasar es tener el **hosting nuevo publicado** con reglas viejas |
+
+Notas:
+
+- Que salga «FALLA» en reglas no bloquea nada: solo indica que hay cambios
+  pendientes de publicar. La herramienta está funcionando.
+- Los **índices** sí importan: si `verify:prod` dice que hay índices
+  desplegados y el archivo declara cero, aplica la regla del **NO** de §1.3.
+- Si dijera que las reglas **no coinciden y nadie cambió nada**, alguien publicó
+  desde la consola o desde otra copia: compara con `npm run rules:compare` y con
+  el historial antes de hacer nada.
 
 ### 1.10 Verificar la configuración local
 
 ```bash
-npm run test            # 89 pruebas unitarias
-npm run test:rules      # 90 pruebas de reglas
-npm run verify:access   # 21 comprobaciones de acceso
-npm run build           # debe terminar con "17 chunks coherentes con el modo prod"
+npm test                # pruebas unitarias (incluye las del guard de despliegue)
+npm run test:rules      # pruebas de reglas contra el emulador
+npm run verify:access   # comprobaciones de acceso
+npm run test:browser    # pruebas en Chromium sobre el build de emuladores
+npm run build           # debe terminar con "N chunks coherentes con el modo prod"
 ```
 
 ### 1.11 Comprobar los sitios de Hosting
@@ -223,43 +303,67 @@ firebase target:apply hosting app asistencia-hepa --project asistenciabecarioshe
 ## 2. La ventana de cambio
 
 Elige un horario **sin personal registrando** (antes del turno o en un receso).
-Duración estimada: **20–30 minutos** (incluye la limpieza de dispositivos).
+Duración estimada: **20–30 minutos**.
+
+> **Punto de partida real:** las reglas estrictas YA están publicadas desde el
+> 8-nov; lo que falta es **publicar el hosting** y, si se aprobó el Bloque 5,
+> **publicar las reglas actualizadas**, además de **decidir los índices**.
 
 ### 2.1 Avisar
 
 Comunica al personal que la app estará en mantenimiento unos minutos y que los
 registros de ese lapso se pueden hacer en papel para capturarlos después.
 
-### 2.2 Desplegar todo junto
+### 2.2 Qué se publica y en qué orden
 
-Reglas, índices y hosting **en una sola operación**:
+| Destino | ¿Se publica en la ventana? | Comando |
+|---|---|---|
+| **Hosting** | **Sí** (es lo que falta) | incluido en `deploy:prod` |
+| **Reglas** | **Solo si el Bloque 5 está aprobado**; si no, no hace falta republicarlas | incluido en `deploy:prod` (publica `firestore:rules` + `indexes`) |
+| **Índices** | **Depende de la decisión de §1.3**. Si se decide «dejarlos como están», **no** se despliega `firestore` completo | `deploy:hosting` + `firestore:rules` |
+| **Storage** | Solo si está habilitado | incluido en `deploy:prod` |
+
+**Opción A — con reglas nuevas (Bloque 5 aprobado):**
 
 ```bash
 npm run deploy:prod -- --confirmo-despliegue-a-produccion
 ```
 
-Ese comando:
+**Opción B — solo hosting y reglas, sin tocar índices:**
 
-1. Reconstruye `dist/` desde cero con las variables de producción.
-2. Verifica que el artefacto no contenga señales del modo emulador.
-3. Detecta si Storage está habilitado y arma los destinos en consecuencia.
-4. Despliega `hosting` + `firestore` (+ `storage` solo si aplica).
+```bash
+npm run deploy:hosting -- --confirmo-despliegue-a-produccion
+npm run deploy:firestore -- --confirmo-despliegue-a-produccion
+#   → si la CLI pregunta por índices y no se quieren tocar, CANCELA y usa:
+#     firebase deploy --only firestore:rules --project asistenciabecarioshepa
+```
+
+`guard-deploy` reconstruye `dist/` desde cero, verifica el artefacto, pasa
+`--project` explícito y **rechaza `--force`**. Si al desplegar `firestore`
+aparece la pregunta de borrar índices → **NO** (ver §1.3).
 
 ### 2.3 Criterios de éxito
 
 - [ ] El comando termina con `Deploy complete!`.
-- [ ] https://asistenciabecarioshepa.web.app abre el kiosco.
+- [ ] https://asistenciabecarioshepa.web.app abre el kiosco (ya no «Site Not Found»).
 - [ ] Aparece el aviso «Dispositivo sin configurar» (es lo esperado).
+- [ ] Los índices de producción **no han disminuido** (comparar la consola antes
+      y después: Firestore → Índices).
 
 ### 2.4 Verificación automática (solo lectura)
 
 ```bash
 npm run verify:prod
 npm run test:scripts     # los scripts de respaldo y limpieza funcionan
+npm run rules:compare -- rules-backup/PUBLICADAS-2026-11-08.rules
 ```
 
-`verify:prod` **debe reportar que las reglas publicadas coinciden**. Si sigue
-diciendo que no coinciden, **detente y revisa antes de continuar**.
+- **Reglas**: `verify:prod` debe reportar que **coinciden**. Si no coinciden,
+  es que se publicó un hosting que espera reglas que no están: **detente** y
+  publica las reglas (o vuelve al hosting anterior, §5.3).
+- **Índices**: `verify:prod` dice cuántos hay desplegados. Si son menos que antes
+  de la ventana, **alguien respondió «Yes»** a la pregunta de borrado: avisar al
+  responsable antes de seguir.
 
 `test:scripts` comprueba contra el emulador que `backup-export` y
 `cleanup-test-data` se comportan bien (recorrido de rutas antiguas y nuevas,
@@ -272,13 +376,16 @@ Con personas de prueba creadas con el prefijo **`PRUEBA-`**:
 
 | # | Prueba | Resultado esperado |
 |---|---|---|
-| 1 | Entrar con la cuenta de kiosco | El aviso «Dispositivo sin configurar» desaparece |
-| 2 | Registro por QR de `PRUEBA-01` (Entrada) | Confirmación con nombre e iniciales |
-| 3 | Registro manual de `PRUEBA-02` (Salida) | Confirmación y vuelta al inicio sin recargar |
-| 4 | Entrar como **admin** | Ve personas, permisos, incapacidades y reportes |
-| 5 | Entrar como **supervisor** | Ve personas y permisos; **no** incapacidades ni exportaciones |
+| 1 | Abrir el sitio publicado | Carga el kiosco (el hosting ya está arriba) |
+| 2 | Entrar con la cuenta de kiosco | El aviso «Dispositivo sin configurar» desaparece |
+| 3 | Registro por QR de `PRUEBA-01` (Entrada) | Confirmación con nombre e iniciales |
+| 4 | Registro manual de `PRUEBA-02` (Salida) | Confirmación y vuelta al inicio sin recargar |
+| 5 | Entrar como **admin** | Ve personas, permisos, incapacidades y reportes |
+| 6 | Entrar como **supervisor** | Ve personas y permisos; **no** incapacidades ni exportaciones |
+| 7 | Tablet en modo avión → check → reconectar | Se sincroniza (reglas y caché funcionan juntas) |
+| 8 | Abrir una segunda pestaña | Aviso de «una sola pestaña» (A-005) |
 
-> Los pasos 4 y 5 también cubren lo que el Simulador de reglas puede no permitir
+> Los pasos 5 y 6 también cubren lo que el Simulador de reglas puede no permitir
 > comprobar: el simulador **no siempre acepta claims personalizados**, así que
 > esos casos quedan validados aquí y por las pruebas de reglas del emulador.
 > **No es motivo para bloquear el despliegue.**
@@ -467,65 +574,71 @@ captura de pantalla) en la bitácora de la ventana de cambio.
 
 ## 5. Reversión
 
-> **Contexto:** esta es la **primera publicación** en este dominio. Revertir no
-> "devuelve la app anterior" a este sitio (aquí nunca hubo una): significa
-> **retirar la versión nueva** y, si hace falta, **restablecer las reglas
-> anteriores** para el prototipo que las usaba desde otra dirección.
+> **Contexto real:** las reglas **estrictas ya están publicadas** (8-nov 21:49).
+> **No existen reglas permisivas a las que volver.** Revertir significa, como
+> mucho:
+>
+> 1. retirar el **hosting** nuevo (volver a «Site Not Found») o volver a la
+>    **versión de hosting anterior** si el historial la tuviera;
+> 2. volver a la **última versión ESTRICTA de las reglas** del historial
+>    (nunca a las del prototipo, nunca a `allow read, write: if true`).
+>
+> Si algo falla, la prioridad es **corregir hacia adelante**; la vuelta a una
+> versión estricta anterior es el segundo recurso.
 
 ### Cuándo revertir
 
-| Síntoma | ¿Revertir? |
-|---|---|
-| El kiosco no puede registrar y la prueba de humo falla | **Sí, inmediato** |
-| Nadie puede iniciar sesión como admin | **Sí, inmediato** |
-| El anónimo puede leer en el Simulador de reglas | **Sí, inmediato** |
-| `verify:prod` dice que las reglas no coinciden | **Sí**, tras investigar |
-| Un registro suelto se rechaza con un motivo claro | No: es lo esperado |
-| La app funciona pero un texto está mal | No: se corrige desplegando hosting |
+| Síntoma | ¿Revertir? | Qué hacer |
+|---|---|---|
+| El kiosco no puede registrar y la prueba de humo falla | **Sí, inmediato** | Volver al hosting anterior (§5.3) y, si las reglas nuevas son la causa, a la versión estricta del historial (§5.1) |
+| Nadie puede iniciar sesión como admin | **Sí, inmediato** | Igual que arriba |
+| El anónimo **puede** leer en el Simulador | **Sí, inmediato**: alguien publicó algo permisivo | Volver a la versión **estricta** del historial (§5.1) y registrar el incidente |
+| `verify:prod` dice que las reglas no coinciden | **No** (si el hosting nuevo no está arriba) / **Sí** (si ya se publicó el hosting con reglas nuevas) | §5.1 |
+| Hay **menos índices** que antes de la ventana | **No revertir**, pero **parar** | Alguien respondió «Yes» al borrado: avisar al responsable y documentarlo |
+| Un registro suelto se rechaza con un motivo claro | No: es lo esperado | — |
+| Un texto está mal | No: se corrige desplegando hosting | — |
 
-### 5.1 Volver a las reglas anteriores (vía principal: la consola)
+### 5.1 Volver a la versión ESTRICTA anterior (vía principal: la consola)
 
-Es la forma más rápida y no depende de la CLI:
+1. **Firebase Console → Firestore Database → Reglas → Historial.**
+2. Abre la versión **estricta** que quieres restaurar (por ejemplo la del
+   8-nov **21:49**).
+3. Pulsa **«Restaurar»** (o copia el texto en el editor) y **«Publicar»**.
+4. Comprueba en el **Simulador** que: anónimo **denegado**, usuario sin rol
+   **denegado**, admin puede leer.
 
-1. Abre **Firebase Console → Firestore Database → pestaña «Reglas»**.
-2. Borra el contenido del editor.
-3. Pega el contenido de `rules-backup/REGLAS-ANTERIORES-AAAA-MM-DD.rules`.
-4. Pulsa **«Publicar»**.
-5. Comprueba en el **Simulador** que el anónimo vuelve a poder leer (es lo
-   esperado con las reglas anteriores).
+> El proveedor anónimo sigue activo en Authentication, pero con reglas estrictas
+> **no da acceso a nada**: no es una vía para “volver a la app anterior”.
 
-> **El proveedor anónimo sigue ACTIVO** (el paso 2.9 no se ejecutó). Volver a las
-> reglas anteriores **no** hace reaparecer ninguna app en este dominio (aquí nunca
-> hubo nada publicado): solo restablece los permisos que esperaba el prototipo
-> anterior, por si alguien lo ejecutaba desde otra dirección contra este mismo
-> proyecto de Firestore.
-
-### 5.2 Volver a las reglas anteriores (vía alternativa: CLI)
-
-Si prefieres la línea de comandos, **hay que sustituir el archivo** que despliega
-`firebase.json` (no existe ningún `firebase.revert.json`):
+### 5.2 Volver a la versión estricta por CLI (archivo local)
 
 ```bash
-# 1) Guarda las reglas nuevas por si hay que volver a ellas
-copy firestore.rules rules-backup\REGLAS-NUEVAS-AAAA-MM-DD.rules
+# 1) Pon la versión estricta (o la publicada) como archivo activo
+cp rules-backup/PUBLICADAS-2026-11-08.rules firestore.rules
 
-# 2) Pon las antiguas como archivo activo
-copy rules-backup\REGLAS-ANTERIORES-AAAA-MM-DD.rules firestore.rules
-
-# 3) Publica SOLO las reglas
+# 2) Publica SOLO las reglas, con el proyecto explícito y sin tocar índices
 firebase deploy --only firestore:rules --project asistenciabecarioshepa
 
-# 4) Restaura el archivo del repositorio
+# 3) Devuelve el repositorio a su estado
 git checkout -- firestore.rules
 ```
 
-> ⚠️ `firebase.rules` está **congelado** y versionado: el paso 4 devuelve el
-> archivo a su estado aprobado. No hagas commit del cambio temporal.
+```powershell
+# En PowerShell:
+Copy-Item rules-backup\PUBLICADAS-2026-11-08.rules firestore.rules -Force
+firebase deploy --only firestore:rules --project asistenciabecarioshepa
+git checkout -- firestore.rules
+```
+
+> ⚠️ `firestore.rules` está **congelado** y versionado: el último paso devuelve
+> el archivo a su estado aprobado. No hagas commit del cambio temporal. **Nunca**
+> uses `--force` ni despliegues `firestore` completo (índices incluidos) para
+> revertir reglas.
 
 ### 5.3 Revertir el hosting (primera publicación: no hay rollback)
 
-**Esta es la primera publicación, así que `hosting:rollback` no aplica**: no hay
-versión anterior a la que volver.
+**Hosting no está publicado**, así que tras publicarlo **no habrá versión
+anterior** a la que volver.
 
 **Vía principal — deshabilitar el sitio** (deja de servir la app nueva):
 
@@ -604,29 +717,32 @@ git remote -v        # si NO devuelve nada, no hay remoto
 ## 7. Resumen de comandos
 
 ```bash
-# ---- Antes de la ventana (sin riesgo para la app anterior) ----
-firebase projects:buckets:list --project asistenciabecarioshepa   # ¿Storage?
-#   índices: hoy no hay ninguno declarado (ver §1.3); si se añaden, desplegarlos aparte:
-#   firebase deploy --only firestore:indexes --project asistenciabecarioshepa
-firebase hosting:sites:list --project asistenciabecarioshepa
+# ---- Antes de la ventana (sin riesgo) ----
+npm run rules:compare -- rules-backup/PUBLICADAS-2026-11-08.rules   # si ya existe
+firebase projects:buckets:list --project asistenciabecarioshepa     # ¿Storage?
+firebase hosting:sites:list --project asistenciabecarioshepa        # ¿Sitio?
 gcloud auth application-default login
 node scripts/backup-export.mjs --confirmo-respaldo-de-produccion --out respaldos
 npm run claims -- --email admin@hepa.mx --role admin
-npm run test && npm run test:rules && npm run verify:access && npm run test:scripts
+npm test && npm run test:rules && npm run verify:access && npm run test:scripts
 npm run build
-npm run verify:prod          # debe decir "NO coinciden" (ensayo)
+npm run verify:prod     # informativo: ver tabla de §1.9 (puede decir "coinciden" o "DIFERENCIA")
 
-# ---- La ventana ----
+# ---- La ventana (hosting + reglas actualizadas + decisión de índices) ----
+#   Opción con reglas nuevas (Bloque 5 aprobado):
 npm run deploy:prod -- --confirmo-despliegue-a-produccion
-npm run verify:prod          # ahora debe decir "coinciden"
-#   prueba de humo (2.5)
-#   configurar los kioscos (2.7)   [2.6 solo si usaron la app desde otro dominio]
+#   Opción conservando índices: deploy:hosting + firebase deploy --only firestore:rules
+#   ⚠️ Si la CLI pregunta por borrar índices: NO. Nunca --force.
+npm run verify:prod     # reglas: deben coincidir. Índices: no deben haber disminuido
+#   prueba de humo (2.5) · configurar los kioscos (2.7) · Simulador de reglas (3.1)
 node scripts/cleanup-test-data.mjs --confirmo-borrado-de-pruebas
-#   Simulador de reglas (3.1)
 #   desactivar el proveedor anónimo en la consola (2.9)
 
-# ---- Reversión (si hace falta) ----
-#   reglas: pegar rules-backup/REGLAS-ANTERIORES-*.rules en la consola y publicar
-#   hosting (primera publicación, sin rollback): retirar la versión nueva
+# ---- Reversión (SOLO hacia versiones estrictas) ----
+#   reglas: Historial de la consola → restaurar la versión estricta (8-nov 21:49)
+#   o: firebase deploy --only firestore:rules --project asistenciabecarioshepa
+#       con rules-backup/PUBLICADAS-2026-11-08.rules
+#   hosting (sin versión anterior): retirar la versión nueva
 firebase hosting:disable --project asistenciabecarioshepa
+#   NUNCA: reglas permisivas, reglas del prototipo ni --force
 ```
