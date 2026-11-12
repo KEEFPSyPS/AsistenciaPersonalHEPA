@@ -87,8 +87,9 @@ export default defineConfig({
     // Las pruebas de reglas necesitan el emulador y más tiempo.
     // `npm run test` ejecuta solo las unitarias; `npm run test:rules` las de reglas.
     include: ['tests/**/*.test.js'],
-    // tests/auditoria y tests/rules se excluyen de la suite normal: se ejecutan
-    // aparte con `npm run audit:rules` (documentadas en docs/AUDITORIA.md).
+    // tests/rules y tests/auditoria se excluyen de la suite normal. La excepción
+    // es el guard de despliegue (barreras: `.firebaserc` sin `default`, `--force`
+    // prohibido): vive en `tests/guard-deploy.test.js` para correr en `npm test`.
     exclude: ['tests/rules/**', 'tests/auditoria/**', 'node_modules/**', 'dist/**'],
     testTimeout: 20000,
     hookTimeout: 60000,

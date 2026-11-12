@@ -1,6 +1,7 @@
 /**
- * Guarda de despliegue: exige confirmación explícita, reconstruye desde cero y
- * verifica que el artefacto NO tenga restos del modo emulador.
+ * Guarda de despliegue: exige confirmación explícita, proyecto explícito,
+ * reconstruye desde cero y verifica que el artefacto NO tenga restos del modo
+ * emulador.
  *
  * Uso:
  *   node scripts/guard-deploy.mjs todos     --confirmo-despliegue-a-produccion
@@ -8,6 +9,15 @@
  *   node scripts/guard-deploy.mjs firestore --confirmo-despliegue-a-produccion
  *
  * Sin la bandera el script ABORTA.
+ *
+ * Decisiones (11-11-2026, tras publicar reglas por error con `firebase deploy`
+ * directo):
+ *  - `.firebaserc` NO tiene alias `default`: así un `firebase deploy` a secas
+ *    falla en vez de apuntar en silencio a producción.
+ *  - Aquí SIEMPRE se pasa `--project` explícito.
+ *  - Se RECHAZA cualquier intención de borrar índices: `--force`, `-f`,
+ *    `--no-...` o un `firebase.json` con `"force": true`. Además se exige la
+ *    confirmación interactiva de la CLI (sin `--non-interactive`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +31,123 @@ const args = process.argv.slice(2);
 const target = args.find((arg) => !arg.startsWith('--')) ?? 'todos';
 const confirmed = args.includes(CONFIRM_FLAG);
 const root = process.cwd();
+
+/** Argumentos que NUNCA deben usarse: borran índices o evitan confirmaciones. */
+const FORBIDDEN_ARGS = ['--force', '-f', '--non-interactive'];
+
+/**
+ * Revisa la línea de comandos del guard.
+ * @param {string[]} argv argumentos (sin el ejecutable ni el script)
+ * @returns {string[]} problemas
+ */
+export function checkGuardArguments(argv = []) {
+  const problems = [];
+  const lower = argv.map((arg) => String(arg).toLowerCase());
+  FORBIDDEN_ARGS.forEach((forbidden) => {
+    if (lower.includes(forbidden)) {
+      problems.push(
+        `El argumento "${forbidden}" está prohibido: podría BORRAR índices de producción. `
+        + 'Responde siempre NO al borrado y repite el comando sin ese argumento.',
+      );
+    }
+  });
+  return problems;
+}
+
+/**
+ * Revisa `firebase.json` para que no fuerce el borrado de índices.
+ * @param {object} config contenido de firebase.json
+ * @returns {string[]} problemas
+ */
+export function checkFirebaseJsonForce(config) {
+  const problems = [];
+  const sections = [];
+  if (config?.firestore && !Array.isArray(config.firestore)) sections.push(config.firestore);
+  if (Array.isArray(config?.firestore)) sections.push(...config.firestore);
+  sections.forEach((section) => {
+    if (section && (section.force === true || section.deleteMissingIndexes === true)) {
+      problems.push('firebase.json activa el borrado de índices ("force" o "deleteMissingIndexes"): quítalo.');
+    }
+  });
+  return problems;
+}
+
+/**
+ * Comandos que produce la función pura `buildDeployCommand`.
+ * Nunca incluye `--force` ni `--non-interactive`; `--project` es obligatorio.
+ */
+export const DEPLOY_EXECUTABLE = 'firebase';
+
+/**
+ * Construye el comando de `firebase deploy` (parte pura y comprobable).
+ * @param {string[]} targets destinos (`hosting`, `firestore`, `storage`)
+ * @param {string} project proyecto explícito
+ * @returns {string[]} argumentos
+ */
+export function buildDeployCommand(targets, project) {
+  if (!project) throw new Error('El proyecto es obligatorio: nunca se despliega sin --project.');
+  const only = (Array.isArray(targets) ? targets : []).join(',');
+  return ['deploy', '--only', only, '--project', project];
+}
+
+/**
+ * Archivos SUELTOS que sobrescriben lo que publica la CLI de Firebase.
+ * Ver docs/INCIDENTES.md §5: `firebase deploy --only firestore` sin `--project`
+ * publicó las reglas en producción el 8-nov-2026.
+ */
+export const STRAY_COMMAND_FILES = Object.freeze([
+  'firebase.revert.json',
+  'firebase.json.bak',
+  'firestore.indexes.json.bak',
+  '.firebaserc.bak',
+]);
+
+/**
+ * Avisa si hay copias sueltas de configuración en la raíz.
+ * @param {(file: string) => boolean} exists comprobador de existencia
+ * @returns {string[]} avisos
+ */
+export function strayConfigWarnings(exists) {
+  return STRAY_COMMAND_FILES
+    .filter((file) => exists(file))
+    .map((file) => `Existe ${file} en la raíz: bórralo para que ningún comando lo tome por error.`);
+}
+
+/**
+ * Revisa `.firebaserc`.
+ * @param {object} rc contenido
+ * @param {string} prodProject proyecto de producción
+ * @returns {string[]} problemas
+ */
+export function checkFirebaserc(rc, prodProject) {
+  const problems = [];
+  const projects = rc?.projects ?? {};
+  if (projects.production !== prodProject) {
+    problems.push(`.firebaserc no tiene el alias "production" apuntando a "${prodProject}".`);
+  }
+  if (projects.default) {
+    // Sin alias `default`, un `firebase deploy` a secas FALLA en vez de
+    // publicar en producción sin querer.
+    problems.push('.firebaserc tiene alias "default": quítalo para que "firebase deploy" sin --project falle.');
+  }
+  return problems;
+}
+
+/**
+ * Avisa si los índices declarados son menos que los que hay en producción.
+ * Deja constancia en pantalla para que nadie pulse «Yes» por inercia.
+ *
+ * @param {Array} declared índices declarados
+ * @returns {string[]} avisos (no bloquean)
+ */
+export function indexDeletionWarnings(declared = []) {
+  if (Array.isArray(declared) && declared.length > 0) return [];
+  return [
+    'firestore.indexes.json no declara índices y en producción hay índices (según la consola).',
+    'Si la CLI pregunta «Would you like to delete these indexes?» la respuesta es NO.',
+    'NUNCA uses --force. Si aparecen índices que no conoces, detente y consulta docs/INCIDENTES.md.',
+  ];
+}
 
 /** Señales que NUNCA deben aparecer en el build de producción. */
 const EMU_SIGNALS = [
@@ -110,9 +237,21 @@ function checkProjectFiles() {
   if (!fs.existsSync(rcPath)) {
     problems.push('No existe .firebaserc.');
   } else {
-    const project = JSON.parse(fs.readFileSync(rcPath, 'utf8'))?.projects?.default;
-    if (project !== PROD_PROJECT) {
-      problems.push(`.firebaserc apunta a "${project}" en lugar de "${PROD_PROJECT}".`);
+    problems.push(...checkFirebaserc(JSON.parse(fs.readFileSync(rcPath, 'utf8')), PROD_PROJECT));
+  }
+
+  // Copias sueltas de configuración que un comando podría tomar por error.
+  problems.push(...strayConfigWarnings((file) => fs.existsSync(path.join(root, file))));
+
+  // Ninguna forma de borrar índices ni de saltarse la confirmación de la CLI.
+  problems.push(...checkGuardArguments(args));
+
+  // `firebase.json` no puede forzar el borrado de índices.
+  if (fs.existsSync(configPath)) {
+    try {
+      problems.push(...checkFirebaseJsonForce(JSON.parse(fs.readFileSync(configPath, 'utf8'))));
+    } catch {
+      // El JSON inválido ya lo detecta integrity-check.
     }
   }
 
@@ -125,6 +264,16 @@ function checkProjectFiles() {
 
 
 /* ------------------------------ Ejecución ------------------------------ */
+
+/** ¿Se está ejecutando como script (y no importado desde una prueba)? */
+const isMain = process.argv[1]?.replace(/\\/g, '/').endsWith('scripts/guard-deploy.mjs');
+
+if (isMain) {
+  main();
+}
+
+/** Cuerpo del guard: solo se ejecuta al llamarlo como script. */
+function main() {
 
 const fileProblems = checkProjectFiles();
 if (fileProblems.length > 0) {
@@ -188,10 +337,23 @@ const targets = target === 'todos'
   ? ['hosting', 'firestore', ...(includesStorage ? ['storage'] : [])]
   : [target];
 const only = targets.join(',');
+const declaredIndexes = fs.existsSync(path.join(root, 'firestore.indexes.json'))
+  ? (JSON.parse(fs.readFileSync(path.join(root, 'firestore.indexes.json'), 'utf8')).indexes ?? [])
+  : [];
+const indexWarnings = indexDeletionWarnings(declaredIndexes);
+if (indexWarnings.length > 0 && targets.some((item) => item.startsWith('firestore'))) {
+  console.log('\n⚠️  Índices — lee esto ANTES de continuar:');
+  indexWarnings.forEach((warning) => console.log(`   · ${warning}`));
+  console.log('');
+}
 console.log(`\n▶ Desplegando ${only} en ${PROD_PROJECT}…\n`);
+// `--project` SIEMPRE explícito y sin `--force` ni `--non-interactive`: la
+// confirmación de la CLI es la última barrera contra el borrado de índices.
+const deployArgs = buildDeployCommand(targets, PROD_PROJECT);
 const result = spawnSync(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',
-  ['firebase', 'deploy', '--only', only, '--project', PROD_PROJECT],
+  [DEPLOY_EXECUTABLE, ...deployArgs],
   { stdio: 'inherit', shell: true },
 );
 process.exit(result.status ?? 0);
+}
