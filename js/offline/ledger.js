@@ -15,6 +15,7 @@
  * `getDocFromServer` que el documento no existe.
  */
 import { OFFLINE, STORAGE_KEYS } from '../config.js';
+import { formatDateTime } from '../utils/format.js';
 
 /** Estados posibles de un envío. */
 export const SEND_STATE = Object.freeze({
@@ -158,22 +159,28 @@ export function clearLedger() {
  * empiezan con `=`, `+`, `-`, `@`, tabulador o retorno se neutralizan con una
  * comilla simple (A-040, misma regla que en las exportaciones del panel).
  *
+ * Las fechas salen con `formatDateTime()`: hora del negocio (America/Mexico_City),
+ * no UTC ni la hora del dispositivo. El instante exacto queda además en
+ * `fecha_evento_iso` (UTC) para cruzarlo con Firestore.
+ *
  * @returns {string} contenido CSV listo para descargar
  */
 export function rejectedToCsv() {
   const rows = [
-    ['log_id', 'codigo', 'accion', 'origen', 'fecha_evento', 'dispositivo', 'motivo_rechazo', 'registrado'],
+    ['log_id', 'codigo', 'accion', 'origen', 'fecha_evento', 'fecha_evento_iso', 'dispositivo', 'motivo_rechazo', 'registrado'],
   ];
   entriesByState(SEND_STATE.REJECTED).forEach((entry) => {
+    const evento = entry.clientTs ?? entry.createdAt;
     rows.push([
       entry.id ?? '',
       entry.personId ?? '',
       entry.action ?? '',
       entry.origin ?? '',
-      new Date(entry.clientTs ?? entry.createdAt).toISOString(),
+      formatDateTime(evento),
+      evento ? new Date(evento).toISOString() : '',
       entry.deviceId ?? '',
       entry.errorCode ?? '',
-      new Date(entry.createdAt).toISOString(),
+      formatDateTime(entry.createdAt),
     ]);
   });
   return rows

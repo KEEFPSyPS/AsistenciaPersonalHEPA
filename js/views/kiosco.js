@@ -18,6 +18,7 @@ import { getPersonShortName, normalizeCode } from '../utils/id.js';
 import { showToast } from '../ui/toast.js';
 import { icon } from '../ui/icons.js';
 import { avatarMarkup } from '../ui/render.js';
+import { describeDrift } from '../utils/diagnostics.js';
 import { isOnline } from '../firebase.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
 import {
@@ -166,8 +167,21 @@ export async function refreshClockStatus() {
   return result;
 }
 
+/** Datos de la medición de reloj para la pantalla de diagnóstico. */
+function clockCheckForDiagnostics() {
+  const check = lastClockCheck();
+  if (!check) return null;
+  return { offsetMs: check.offsetMs, source: check.source, checkedAt: check.checkedAt };
+}
+
 /**
  * Muestra u oculta el aviso de reloj y bloquea los checks si hace falta.
+ *
+ * El texto distingue las dos situaciones:
+ *  - desfase medido contra Hosting → «se desfase de X»;
+ *  - sin dato (localhost, primera carga sin red) → se pide revisar la hora y
+ *    se indica que la comparación automática solo funciona desde el sitio
+ *    publicado.
  *
  * @param {object} check resultado de `checkClock`
  * @param {{configured?: boolean}} [options] estado del dispositivo: si no está
@@ -179,7 +193,12 @@ export function renderClockWarning(check = lastClockCheck(), { configured = true
   if (banner) {
     setHidden(banner, !blocked);
     const text = banner.querySelector('span');
-    if (text) setText(text, `${MESSAGES.clockOutOfSync} (desfase de ${formatOffset(check?.offsetMs)}).`);
+    if (text) {
+      const medido = Number.isFinite(check?.offsetMs);
+      setText(text, medido
+        ? `${MESSAGES.clockOutOfSync} (desfase de ${formatOffset(check.offsetMs)}).`
+        : MESSAGES.clockUnverified);
+    }
   }
   const grid = byId('action-grid');
   grid?.classList.toggle('is-blocked', blocked);
@@ -192,12 +211,9 @@ export function renderClockWarning(check = lastClockCheck(), { configured = true
   return blocked;
 }
 
-/** Desfase legible: «+3 min», «−1 min». */
+/** Desfase legible: «+3 min», «−1 h 00 min». */
 export function formatOffset(offsetMs) {
-  if (!Number.isFinite(offsetMs)) return '—';
-  const minutes = Math.round(Math.abs(offsetMs) / 60000);
-  const sign = offsetMs >= 0 ? '+' : '−';
-  return `${sign}${minutes} min`;
+  return describeDrift(offsetMs) || '—';
 }
 
 /** ¿El reloj permite registrar en este momento? */

@@ -4,7 +4,7 @@
  */
 import { state, personById } from '../state.js';
 import { byId, escapeHtml, setHidden, setText } from '../utils/dom.js';
-import { formatDayKeyShort } from '../utils/format.js';
+import { formatDayKeyFull } from '../utils/format.js';
 import { createLeave, createPermit, deleteLeave, deletePermit } from '../repository.js';
 import { showToast } from '../ui/toast.js';
 import { closeModal, openModal } from '../ui/modals.js';
@@ -61,7 +61,7 @@ function collectRecords(type) {
           personId,
           type,
           title: item.motivo,
-          meta: `${personName} (${personCode})${item.fecha ? ` · ${formatDayKeyShort(item.fecha)}` : ''}`,
+          meta: `${personName} (${personCode})${item.fecha ? ` · ${formatDayKeyFull(item.fecha)}` : ''}`,
           sortKey: item.fecha ?? '',
         });
       } else if (item.inicio && item.fin) {
@@ -70,7 +70,7 @@ function collectRecords(type) {
           personId,
           type,
           title: item.tipo || 'Incapacidad',
-          meta: `${personName} (${personCode}) · ${formatDayKeyShort(item.inicio)} - ${formatDayKeyShort(item.fin)}`,
+          meta: `${personName} (${personCode}) · ${formatDayKeyFull(item.inicio)} - ${formatDayKeyFull(item.fin)}`,
           sortKey: item.inicio ?? '',
         });
       }

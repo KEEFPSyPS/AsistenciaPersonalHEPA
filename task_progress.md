@@ -472,6 +472,33 @@ Resultados: 48 combinaciones sin desbordamiento, 0 solapes del aviso,
 
 ---
 
+## Incidente del 13/11/2026: horas con 2 h de desfase y fila ilegible
+
+- **Diagnóstico**: la presentación ya usaba `TIME_ZONE` (`America/Mexico_City`);
+  el `clientTs` guardado venía **2 h atrás del instante real** (`ts` del servidor
+  correcto): **reloj del dispositivo atrasado**, no zona ni conversión.
+  Detalle y cómo distinguirlo en `docs/ZONA-HORARIA.md`.
+- **Corrección**: una sola función de formato (`formatDateTime` en
+  `js/utils/format.js`, `Intl` con `timeZone` del negocio), usada por la lista,
+  exportaciones, rechazados (su CSV ya no sale en UTC), avisos y diagnóstico;
+  `dayKey` y `dayKeyRange` con la misma zona (se corrigió el signo del desplazamiento:
+  00:00 de México = 06:00Z); zona configurable solo en `js/config.js`
+  (`VITE_TIME_ZONE` opcional, validada).
+- **Reloj**: pantalla «Zona horaria y relojes» en «Registros» (zona, hora del
+  dispositivo y del servidor) e insignia «Hora del dispositivo con desfase» en
+  registros sincronizados en línea con `ts` y `clientTs` separados más de 5 min.
+  El aviso de reloj solo funciona desde el sitio publicado (cabecera `Date` de
+  Hosting), no desde localhost.
+- **Vista**: lista agrupada por día («Hoy · viernes 13 de noviembre», «Ayer»,
+  fecha completa después), fila en cuadrícula [acción] [nombre + código + acción
+  + insignias] [hora 24 h tabular]; las insignias llevan icono + texto, tooltip y
+  `aria-label` y ya no se montan sobre la hora.
+- **Pruebas**: `npm run test:tz` (misma prueba con TZ=UTC, Los Ángeles y México;
+  `vitest.config.mjs` no fija `process.env.TZ`) y `npm run test:a11y` (360–1920 px,
+  claro/oscuro, sin solapes y axe sin violaciones; capturas en `screenshots/`).
+
+---
+
 ## Fases siguientes
 
 - [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva
