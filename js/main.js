@@ -61,7 +61,7 @@ import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
 import { byId, setHidden, setText } from './utils/dom.js';
-import { initKiosco, renderConnectionStatus, renderDeviceState, resetKiosco, resumeFromBackground, showUpdateBanner } from './views/kiosco.js';
+import { initKiosco, refreshClockStatus, renderConnectionStatus, renderDeviceState, resetKiosco, resumeFromBackground, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser, renderLoginState } from './views/login.js';
 import {
   applyFilters,
@@ -72,6 +72,7 @@ import {
   renderLogs,
   renderQueue,
   renderRangeNotice,
+  renderTimezoneDiagnostics,
   retryRejectedLog,
   switchAdminTab,
   syncFromAdmin,
@@ -539,6 +540,12 @@ function initAdminPanel() {
           break;
         }
         await retryRejectedLog(target.dataset.id);
+        break;
+      case 'refresh-diagnostics':
+        // Vuelve a medir el reloj y repinta la zona, la hora del dispositivo y
+        // la del servidor (esta última solo existe desde el sitio publicado).
+        await refreshClockStatus();
+        renderTimezoneDiagnostics();
         break;
       case 'close-modal':
         ['modal-qr', 'modal-person', 'modal-record'].forEach((id) => byId(id)?.classList.remove('is-open'));

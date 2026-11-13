@@ -14,6 +14,8 @@
     "tablet:full": "node scripts/tablet-full.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:tz": "cross-env TZ=UTC vitest run tests/zona-horaria.test.js && cross-env TZ=America/Los_Angeles vitest run tests/zona-horaria.test.js && cross-env TZ=America/Mexico_City vitest run tests/zona-horaria.test.js",
+    "test:a11y": "node tools/test-asistencia-a11y.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.rules.config.js\"",
     "emu": "firebase emulators:start --only auth,firestore --project demo-hepa",
     "seed": "node scripts/seed-emulator.mjs",

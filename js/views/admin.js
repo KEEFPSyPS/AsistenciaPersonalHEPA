@@ -6,9 +6,12 @@ import { ACTION_ORDER, ACTIONS, MESSAGES } from '../config.js';
 import { state, visibleLogs } from '../state.js';
 import { byId, escapeHtml, setText } from '../utils/dom.js';
 import { formatDateTime, formatDayKeyShort } from '../utils/format.js';
+import { describeDrift, diagnosticRows, driftedLogs, serverVsClientDiffMs } from '../utils/diagnostics.js';
+import { lastClockCheck } from '../offline/timeSync.js';
+import { icon } from '../ui/icons.js';
 import { permitsSummary } from '../utils/permisos.js';
 import { showToast } from '../ui/toast.js';
-import { emptyStateMarkup, logRowMarkup } from '../ui/render.js';
+import { actionLabel, emptyStateMarkup, logDayGroupsMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
 import { SEND_STATE, canRetry, entriesByState, rejectedReasonLabel, rejectedToCsv } from '../offline/ledger.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
@@ -32,6 +35,11 @@ export function switchAdminTab(tabId, { onPermitsTabChange } = {}) {
   // está gestionando el personal.
   if (tabId === 'people' && typeof document !== 'undefined') {
     void import('./adminIndex.js').then((module) => module.renderKioskIndexPanel()).catch(() => {});
+  }
+
+  // Diagnóstico de zona horaria y relojes: se repinta al abrir «Registros».
+  if (tabId === 'records' && typeof document !== 'undefined') {
+    renderTimezoneDiagnostics();
   }
 }
 
@@ -169,20 +177,76 @@ export function permitsTextFor(personId) {
     .join(' | ');
 }
 
-/** Pinta la lista de asistencias. */
+/**
+ * Pinta la lista de asistencias agrupada por día.
+ *
+ * Cada fila muestra SOLO la hora (24 h); la fecha va en el encabezado del día
+ * («Hoy · viernes 13 de noviembre»), en el `title`/`aria-label` de la fila y en
+ * las exportaciones. El día se calcula con la zona del negocio, igual que la
+ * hora, así que una fila nunca aparece bajo una fecha distinta a su hora.
+ */
 export function renderLogs() {
   const container = byId('logs-container');
   if (!container) return;
   const logs = visibleLogs();
   setText('logs-count', `${logs.length} registro${logs.length === 1 ? '' : 's'}`);
   if (logs.length === 0) {
-    container.innerHTML = `<li>${emptyStateMarkup('filter', 'No se encontraron registros con estos filtros.')}</li>`;
+    container.innerHTML = `<li class="log-list__empty">${emptyStateMarkup('filter', 'No se encontraron registros con estos filtros.')}</li>`;
     return;
   }
-  container.innerHTML = logs.map((log) => logRowMarkup(log, {
-    permitsText: permitsTextFor(log.personId),
-    correction: state.corrections.get(log.id) ?? null,
-  })).join('');
+  const corrections = new Map();
+  container.innerHTML = logDayGroupsMarkup(logs, {
+    permitsText: (personId) => permitsTextFor(personId),
+    correctionFor: (logId) => {
+      if (!corrections.has(logId)) corrections.set(logId, state.corrections.get(logId) ?? null);
+      return corrections.get(logId);
+    },
+  });
+}
+
+/** Última medición de reloj, en el formato que usa la pantalla de diagnóstico. */
+function clockCheckForDiagnostics() {
+  const check = lastClockCheck();
+  if (!check) return null;
+  return { offsetMs: check.offsetMs, source: check.source, checkedAt: check.checkedAt };
+}
+
+/**
+ * Repinta la pantalla de diagnóstico del panel (zona, relojes y registros con
+ * desfase). Se llama al abrir la pestaña «Registros» y al recuperar el foco.
+ *
+ * - «Hora del servidor» solo tiene dato desde el SITIO PUBLICADO (cabecera
+ *   `Date` de Hosting): en localhost aparece «Sin datos».
+ * - Los registros con «Hora del dispositivo con desfase» se detectan con
+ *   `ts` (servidor) frente a `clientTs` (dispositivo): diferencia > 5 min.
+ */
+export function renderTimezoneDiagnostics() {
+  const rowsHost = byId('diag-rows');
+  if (!rowsHost) return;
+  const rows = diagnosticRows({ clock: clockCheckForDiagnostics() });
+  rowsHost.innerHTML = rows.map((row) => `
+    <div class="diag-row">
+      <dt>${escapeHtml(row.label)}</dt>
+      <dd>
+        <span class="diag-row__value">${escapeHtml(row.value)}</span>
+        ${row.hint ? `<span class="diag-row__hint">${escapeHtml(row.hint)}</span>` : ''}
+      </dd>
+    </div>`).join('');
+
+  const driftHost = byId('diag-drifted');
+  if (!driftHost) return;
+  const drifted = driftedLogs(state.logs ?? []);
+  if (drifted.length === 0) {
+    driftHost.innerHTML = `<li class="diag-drift__empty">${icon('check', 'icon icon--sm')} Ningún registro reciente con el reloj del dispositivo desfasado.</li>`;
+    return;
+  }
+  driftHost.innerHTML = drifted.map((log) => {
+    const diff = serverVsClientDiffMs(log.clientTs, log.ts);
+    return `<li class="diag-drift">
+      <span>${escapeHtml(log.personName || log.personId || '—')} · ${escapeHtml(actionLabel(log.action))} · registrado ${escapeHtml(formatDateTime(log.clientTs))}</span>
+      <span class="badge badge--drift">${icon('alert', 'icon icon--xs')} ${escapeHtml(describeDrift(diff))} frente al servidor</span>
+    </li>`;
+  }).join('');
 }
 
 /* --------------------- Cola offline del dispositivo (Fase 3) --------------------- */

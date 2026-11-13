@@ -381,6 +381,32 @@
           </div>
         </div>
 
+        <!-- Diagnóstico de zona horaria y relojes. La zona sale de js/config.js
+             (TIME_ZONE); la hora del servidor solo existe desde el sitio
+             publicado, porque se lee de la cabecera Date de Hosting. -->
+        <section class="card queue-card" id="timezone-diagnostics" aria-labelledby="timezone-diagnostics-title">
+          <div class="list-card__head">
+            <h3 class="list-card__title" id="timezone-diagnostics-title">Zona horaria y relojes</h3>
+            <button type="button" class="btn btn--ghost btn--sm" data-action="refresh-diagnostics">Actualizar</button>
+          </div>
+          <div class="queue-card__body">
+            <dl class="diag-rows" id="diag-rows">
+              <div class="diag-row">
+                <dt>Zona horaria de la app</dt>
+                <dd><span class="diag-row__value">—</span></dd>
+              </div>
+            </dl>
+            <p class="diag-drift__title">Registros nuevos con «Hora del dispositivo con desfase»</p>
+            <ul class="diag-drift__list" id="diag-drifted">
+              <li class="diag-drift__empty">Sin datos todavía.</li>
+            </ul>
+            <p class="field__help">
+              El diagnóstico de hora del servidor solo funciona desde el sitio publicado:
+              en localhost no hay cabecera <code>Date</code> de Hosting y aparece «Sin datos».
+            </p>
+          </div>
+        </section>
+
         <div class="chip-group chip-group--tabs" id="record-tabs">
           <button type="button" class="chip is-active" data-action="switch-record" data-record-type="permiso" aria-pressed="true">Permisos</button>
           <button type="button" class="chip" data-action="switch-record" data-record-type="incapacidad" aria-pressed="false">Incapacidades</button>

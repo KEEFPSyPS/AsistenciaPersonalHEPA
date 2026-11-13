@@ -764,7 +764,48 @@
   flex-direction: column;
   max-height: 62dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
+}
+
+/* --------------------------- Asistencias por día --------------------------- */
+/*
+ * La lista se pinta por días: un encabezado pegajoso y, dentro, las filas.
+ * La fila es una CUADRÍCULA de 3 columnas [acción] [nombre y detalle] [hora].
+ * La hora vive en su columna, alineada a la derecha: las insignias del centro
+ * no pueden encimársele aunque el nombre sea largo.
+ */
+.log-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.log-group + .log-group .log-group__title {
+  border-top: 1px solid var(--color-border);
+}
+
+.log-group__title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-alt);
+  color: var(--color-text-soft);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.log-group__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.log-list__empty {
+  padding: var(--space-2);
 }
 
 .log-row,
@@ -775,6 +816,38 @@
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--color-border);
   min-height: var(--tap-target);
+}
+
+/* La fila de asistencia usa cuadrícula: nada se sale de su columna. */
+.log-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+}
+
+.log-row > * {
+  min-width: 0;
+}
+
+/* Columna 1: icono de la acción y, debajo, el botón de anular. */
+.log-row__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.log-row__delete {
+  width: 2.25rem;
+  height: 2.25rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  border-radius: var(--radius-sm);
+  border-width: 1px;
 }
 
 .log-row:last-child,
@@ -834,7 +907,7 @@
 .log-row__name,
 .record-row__title {
   font-size: var(--text-sm);
-  font-weight: 700;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -850,6 +923,27 @@
   color: var(--color-text-muted);
 }
 
+/* Código del personal: monoespaciado discreto y atenuado. */
+.log-row__code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+  letter-spacing: 0.02em;
+  color: var(--color-text-muted);
+}
+
+.log-row__sep {
+  color: var(--color-border);
+}
+
+.log-row__action {
+  color: var(--color-text-soft);
+  font-weight: 600;
+}
+
+.log-row__meta .badge {
+  min-height: 1.5em;
+}
+
 .log-row__note {
   margin-top: var(--space-1);
   font-size: var(--text-xs);
@@ -863,19 +957,27 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: var(--space-1);
+  justify-content: center;
+  gap: 2px;
   flex: none;
 }
 
+/* Hora en 24 h, legible y con cifras tabulares: todas las horas se alinean. */
 .log-row__time {
-  font-size: var(--text-sm);
+  font-size: var(--text-lg);
   font-weight: 800;
+  line-height: 1.1;
   color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  white-space: nowrap;
 }
 
 .log-row__date {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .people-grid {
@@ -1428,3 +1530,100 @@ body.has-toast .app-shell {
     display: none;
   }
 }
+
+/* --------------------- Diagnóstico de zona horaria (panel) --------------------- */
+/*
+ * Lista de definiciones con la zona configurada, la hora del dispositivo y la
+ * del servidor (si se conoce). Valores con cifras tabulares para comparar
+ * horas a simple vista.
+ */
+.diag-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.diag-row {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+
+.diag-row dt {
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.diag-row dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diag-row__value {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.diag-row__hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.diag-drift__title {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--color-text-soft);
+}
+
+.diag-drift__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.diag-drift {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-soft);
+}
+
+.diag-drift__empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* En pantallas anchas la fila resuelve las insignias en una sola línea */
+@media (min-width: 40rem) {
+  .log-row {
+    column-gap: var(--space-4);
+  }
+
+  .log-row__delete {
+    width: 2rem;
+    height: 2rem;
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+}
+

@@ -376,6 +376,14 @@
   color: var(--color-danger);
 }
 
+/* Reloj del dispositivo desfasado: alerta con texto, no solo color. */
+.badge--drift {
+  background: rgb(185 28 28 / 16%);
+  color: var(--color-danger);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 /* -------------------------------- Avatar -------------------------------- */
 .avatar {
   display: inline-flex;
