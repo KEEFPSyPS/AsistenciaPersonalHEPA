@@ -27,13 +27,39 @@ export const APP_VERSION = import.meta.env?.VITE_APP_VERSION ?? 'desarrollo';
  */
 export const FIREBASE_PROJECT_ID = 'asistenciabecarioshepa';
 
+/** Zona horaria de respaldo del negocio (UTC−6, sin horario de verano). */
+const DEFAULT_TIME_ZONE = 'America/Mexico_City';
+
 /**
- * Zona horaria única de la aplicación (IANA).
- * Las fechas se almacenan en UTC; esta zona se usa para calcular `dayKey`,
- * mostrar horas en pantalla y generar reportes.
+ * Zona horaria única de la aplicación (IANA), configurable SOLO aquí.
+ *
+ * Las fechas se almacenan en UTC o como epoch milisegundos; esta zona se usa
+ * para calcular `dayKey`, mostrar horas en pantalla, filtrar por día y generar
+ * reportes. NUNCA se usa la zona del dispositivo: la tablet podría estar
+ * configurada en otra zona (o con el reloj y la zona mal).
+ *
+ * Se puede sustituir en el build con `VITE_TIME_ZONE`, pero solo si es una
+ * zona IANA válida; si no lo es, se usa la de respaldo y el diagnóstico lo
+ * muestra (`js/utils/diagnostics.js`).
  */
-export const TIME_ZONE = 'America/Mexico_City';
+const envTimeZone = String(import.meta.env?.VITE_TIME_ZONE ?? '').trim();
+export const TIME_ZONE = isValidTimeZone(envTimeZone) ? envTimeZone : DEFAULT_TIME_ZONE;
 export const LOCALE = 'es-MX';
+
+/**
+ * ¿Es una zona IANA que este navegador reconoce?
+ * @param {string} zone
+ * @returns {boolean}
+ */
+export function isValidTimeZone(zone) {
+  if (!zone || typeof zone !== 'string') return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Checks disponibles. `id` es el valor que se guarda en Firestore y NUNCA
@@ -130,6 +156,13 @@ export const MANUAL_ENTRY = Object.freeze({
   /** Segundos dentro de los cuales un segundo check idéntico se rechaza. */
   duplicateWindowSeconds: 60,
 });
+
+/**
+ * Desfase máximo (ms) tolerado entre `ts` (servidor) y `clientTs` (dispositivo)
+ * antes de marcar un registro nuevo como «Hora del dispositivo con desfase».
+ * Por encima de 5 minutos, la hora del dispositivo no es fiable.
+ */
+export const CLOCK_DRIFT_FLAG_MS = 5 * 60 * 1000;
 
 /** Roles de aplicación (se aplicarán con custom claims en la Fase 5). */
 export const ROLES = Object.freeze({
@@ -231,6 +264,11 @@ export const MESSAGES = Object.freeze({
   configError: 'Configuración incorrecta',
   /** A-016: el reloj de la tablet no coincide con el del servidor. */
   clockOutOfSync: 'Revisa la fecha y hora de la tablet y vuelve a intentarlo.',
+  /**
+   * A-016 sin dato: la comparación automática con Hosting solo funciona desde
+   * el sitio publicado; en localhost no hay cabecera `Date` que comparar.
+   */
+  clockUnverified: 'No se pudo verificar la hora de la tablet con el servidor (esto solo funciona desde el sitio publicado). Revisa la fecha y hora manualmente.',
   /** A-027: el servidor no confirmó el envío (hoy no se puede sincronizar). */
   serverBusy: 'Guardado en este dispositivo, pendiente de enviar. Se enviará cuando el servidor lo permita.',
   /** A-008: el dispositivo desvinculado borra todo lo local. */
