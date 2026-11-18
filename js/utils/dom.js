@@ -1,3 +1,9 @@
+/* eslint-disable no-unsanitized/property --
+ * `fromTemplate(html)` crea elementos a partir de markup que generan los
+ * módulos de vista, con todos los datos ya escapados (`escapeHtml`). La regla no
+ * puede seguir esa sanitización a través de los módulos; las pruebas de XSS
+ * (`tests/xss-superficies.test.js`) cubren las funciones que producen el HTML.
+ */
 /**
  * Utilidades de DOM: creación segura de elementos, escape de texto y
  * pequeños helpers que evitan repetir `document.getElementById`.

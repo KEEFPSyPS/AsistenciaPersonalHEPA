@@ -264,56 +264,122 @@
       </header>
 
       <div id="panel-logs" class="panel" role="tabpanel" aria-labelledby="tab-logs">
-        <div class="card filters">
-          <div class="filters__row">
-            <div class="field">
-              <label class="field__label" for="filter-text">Buscar</label>
-              <input id="filter-text" class="field__input" type="search" placeholder="Nombre o código" autocomplete="off">
+        <!-- Filtros: en móvil se colapsan con su resumen en una línea, de modo
+             que la lista de asistencias se ve casi de inmediato. En escritorio
+             quedan abiertos por CSS (misma funcionalidad). -->
+        <section class="card filters" id="filters-card" aria-labelledby="filters-toggle">
+          <button type="button" class="filters__toggle" id="filters-toggle" data-action="toggle-filters"
+                  aria-expanded="false" aria-controls="filters-body">
+            <span class="filters__toggle-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+            </span>
+            <span class="filters__toggle-title">Filtros</span>
+            <span class="filters__summary" id="filters-summary">Todos los checks · QR y Manual · Todo el historial</span>
+            <span class="filters__toggle-chevron" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 9l6 6 6-6"/></svg>
+            </span>
+          </button>
+
+          <div class="filters__body" id="filters-body">
+            <div class="filters__row">
+              <div class="field">
+                <label class="field__label" for="filter-text">Buscar</label>
+                <input id="filter-text" class="field__input" type="search" placeholder="Nombre o código" autocomplete="off">
+              </div>
+              <div class="field">
+                <label class="field__label" for="filter-date-start">Desde</label>
+                <input id="filter-date-start" class="field__input" type="date">
+              </div>
+              <div class="field">
+                <label class="field__label" for="filter-date-end">Hasta</label>
+                <input id="filter-date-end" class="field__input" type="date">
+              </div>
             </div>
-            <div class="field">
-              <label class="field__label" for="filter-date-start">Desde</label>
-              <input id="filter-date-start" class="field__input" type="date">
+
+            <fieldset class="filters__group">
+              <legend class="field__label">Tipo de check</legend>
+              <div class="chip-group" id="filter-actions"></div>
+            </fieldset>
+
+            <fieldset class="filters__group">
+              <legend class="field__label">Origen</legend>
+              <div class="chip-group" id="filter-origins"></div>
+            </fieldset>
+
+            <div class="filters__actions">
+              <button type="button" class="btn btn--primary" data-action="apply-filters">Filtrar</button>
+              <button type="button" class="btn btn--ghost" data-action="clear-filters">Limpiar</button>
+              <!-- Exportación agrupada en un solo botón con menú -->
+              <div class="export-menu">
+                <button type="button" class="btn btn--ghost export-menu__toggle" id="export-toggle"
+                        data-action="toggle-export" aria-expanded="false" aria-controls="export-menu-list"
+                        data-require-admin>
+                  Exportar
+                </button>
+                <div class="export-menu__list" id="export-menu-list" role="menu" aria-labelledby="export-toggle" hidden>
+                  <button type="button" class="export-menu__item" role="menuitem" data-action="export-excel" data-require-admin>
+                    Excel (.xlsx)
+                  </button>
+                  <button type="button" class="export-menu__item" role="menuitem" data-action="export-pdf" data-require-admin>
+                    PDF
+                  </button>
+                  <button type="button" class="export-menu__item" role="menuitem" data-action="share-logs" data-require-admin>
+                    Compartir resumen
+                  </button>
+                </div>
+              </div>
             </div>
-            <div class="field">
-              <label class="field__label" for="filter-date-end">Hasta</label>
-              <input id="filter-date-end" class="field__input" type="date">
+            <!-- A-025 (Bloque 4): la vista se queda en 5000 filas; la exportación
+                 recorre todas las páginas del rango con barra de progreso. -->
+            <div class="filters__actions" id="export-progress" hidden>
+              <progress id="export-progress-bar" max="100" value="0" aria-label="Progreso de la exportación"></progress>
+              <span class="field__help" id="export-progress-text" aria-live="polite">Preparando el reporte…</span>
             </div>
+            <p class="field__help" id="range-notice" role="status" aria-live="polite" hidden></p>
           </div>
+        </section>
 
-          <fieldset class="filters__group">
-            <legend class="field__label">Tipo de check</legend>
-            <div class="chip-group" id="filter-actions"></div>
-          </fieldset>
-
-          <fieldset class="filters__group">
-            <legend class="field__label">Origen</legend>
-            <div class="chip-group" id="filter-origins"></div>
-          </fieldset>
-
-          <div class="filters__actions">
-            <button type="button" class="btn btn--primary" data-action="apply-filters">Filtrar</button>
-            <button type="button" class="btn btn--ghost" data-action="clear-filters">Limpiar</button>
-            <button type="button" class="btn btn--success" data-action="export-excel" data-require-admin>Excel</button>
-            <button type="button" class="btn btn--danger" data-action="export-pdf" data-require-admin>PDF</button>
-            <button type="button" class="btn btn--info" data-action="share-logs" data-require-admin>Compartir</button>
-          </div>
-          <!-- A-025 (Bloque 4): la vista se queda en 5000 filas; la exportación
-               recorre todas las páginas del rango con barra de progreso. -->
-          <div class="filters__actions" id="export-progress" hidden>
-            <progress id="export-progress-bar" max="100" value="0" aria-label="Progreso de la exportación"></progress>
-            <span class="field__help" id="export-progress-text" aria-live="polite">Preparando el reporte…</span>
-          </div>
-          <p class="field__help" id="range-notice" role="status" aria-live="polite" hidden></p>
-        </div>
-
-        <div class="card list-card">
+        <div class="card list-card log-card">
           <div class="list-card__head">
             <h2 class="list-card__title">Registros de asistencia</h2>
             <p class="list-card__count" id="logs-count" aria-live="polite">—</p>
           </div>
-          <ul id="logs-container" class="log-list">
-            <li class="list-placeholder">Cargando registros…</li>
+          <p class="log-cache-note" id="log-cache-note" hidden>
+            Mostrando los últimos datos guardados mientras se recupera la conexión.
+          </p>
+          <!-- Encabezado de columnas: solo visible en la vista de tabla (>=768 px). -->
+          <div class="log-header" aria-hidden="true">
+            <span class="log-header__cell">Hora</span>
+            <span class="log-header__cell">Persona</span>
+            <span class="log-header__cell">Código</span>
+            <span class="log-header__cell">Acción</span>
+            <span class="log-header__cell">Origen</span>
+            <span class="log-header__cell">Estado</span>
+          </div>
+          <ul id="logs-container" class="log-list" aria-label="Registros de asistencia" aria-busy="true">
+            <!-- Esqueletos mientras llegan los datos (estado «cargando»). -->
+            <li class="log-skeleton" aria-hidden="true">
+              <span class="log-skeleton__icon"></span>
+              <span class="log-skeleton__lines"><span></span><span></span></span>
+              <span class="log-skeleton__time"></span>
+            </li>
+            <li class="log-skeleton" aria-hidden="true">
+              <span class="log-skeleton__icon"></span>
+              <span class="log-skeleton__lines"><span></span><span></span></span>
+              <span class="log-skeleton__time"></span>
+            </li>
+            <li class="log-skeleton" aria-hidden="true">
+              <span class="log-skeleton__icon"></span>
+              <span class="log-skeleton__lines"><span></span><span></span></span>
+              <span class="log-skeleton__time"></span>
+            </li>
+            <li class="sr-only">Cargando registros…</li>
           </ul>
+          <div class="log-more" id="log-more" hidden>
+            <button type="button" class="btn btn--ghost btn--sm" data-action="load-more-logs" id="load-more-logs">
+              Cargar más
+            </button>
+          </div>
         </div>
       </div>
 
@@ -400,6 +466,18 @@
             <ul class="diag-drift__list" id="diag-drifted">
               <li class="diag-drift__empty">Sin datos todavía.</li>
             </ul>
+
+            <!-- Últimos errores: registro LOCAL (máx. 20) de los fallos de los
+                 manejadores de clic y de la limpieza. Solo nombre, mensaje
+                 limpio y traza: nunca datos de personas ni rutas. -->
+            <div class="list-card__head diag-recent__head">
+              <p class="diag-drift__title diag-recent__title">Últimos errores de la app</p>
+              <button type="button" class="btn btn--ghost btn--sm" data-action="clear-recent-errors">Vaciar</button>
+            </div>
+            <ul class="diag-drift__list diag-recent" id="diag-recent-errors">
+              <li class="diag-drift__empty">Ningún error registrado.</li>
+            </ul>
+
             <p class="field__help">
               El diagnóstico de hora del servidor solo funciona desde el sitio publicado:
               en localhost no hay cabecera <code>Date</code> de Hosting y aparece «Sin datos».
@@ -562,6 +640,24 @@
           <button type="submit" class="btn btn--danger" id="cancel-accept">Anular registro</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ======================== DETALLE DE UNA ASISTENCIA ========================
+       Hoja inferior en móvil y modal centrado en escritorio (mismo markup).
+       El contenido lo pinta `js/views/logDetalle.js`; la anulación usa el flujo
+       existente (`modal-cancel`). -->
+  <div id="modal-log" class="modal-overlay modal-overlay--sheet" role="dialog" aria-modal="true"
+       aria-labelledby="log-detail-title" tabindex="-1">
+    <div class="modal modal--detail">
+      <div class="modal__detail-head">
+        <h2 id="log-detail-title" class="modal__title">Detalle del registro</h2>
+        <p class="modal__subtitle" id="log-detail-when">—</p>
+      </div>
+      <div class="modal__detail-body">
+        <dl class="detail-rows" id="log-detail-rows"></dl>
+      </div>
+      <div class="modal__actions" id="log-detail-actions"></div>
     </div>
   </div>
 

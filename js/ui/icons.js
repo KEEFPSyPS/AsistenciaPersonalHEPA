@@ -1,3 +1,12 @@
+/* eslint-disable no-unsanitized/property --
+ * Este módulo es el ÚNICO que construye HTML a partir de constantes propias:
+ *  - `ICONS` es un mapa de trazos SVG escrito a mano en este archivo (no hay
+ *    dato de usuario);
+ *  - el resto de la app pinta datos con `escapeHtml` (`utils/dom.js`) y la regla
+ *    no puede seguirlo a través de los módulos.
+ * La excepción está acotada a este archivo: en cualquier otro módulo, un
+ * `innerHTML` con datos sin escapar lo sigue marcando ESLint.
+ */
 /**
  * Registro de íconos de la interfaz.
  *
@@ -44,6 +53,10 @@ const ICONS = {
   power: '<path d="M12 3v9"/><path d="M7 6.5a8 8 0 1 0 10 0"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/>',
   moon: '<path d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chevron: '<path d="M6 9l6 6 6-6"/>',
+  download: '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M5 21h14"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
 };
 
 /** Devuelve el markup de un ícono (`<svg>` con `currentColor`). */

@@ -1,3 +1,7 @@
+/* eslint-disable no-unsanitized/property --
+ * Prueba de layout: el HTML de la fixture es constante y las filas las genera
+ * `logRowMarkup` (con escape). No hay datos de usuario en este archivo.
+ */
 /**
  * Verificación de la vista de asistencias del panel (zona horaria y fila).
  *

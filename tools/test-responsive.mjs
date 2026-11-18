@@ -1,3 +1,7 @@
+/* eslint-disable no-unsanitized/property --
+ * Prueba de responsive: pinta una fixture constante (teclado y vistas) dentro de
+ * la página; no hay datos de usuario en este archivo.
+ */
 /**
  * Pruebas de diseño responsivo y accesibilidad (Fase 4).
  *

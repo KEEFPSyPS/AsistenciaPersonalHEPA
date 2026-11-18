@@ -4,6 +4,8 @@ node_modules/
 # Salida de build
 dist/
 dist-emu/
+# Build de depuración LOCAL con sourcemaps (nunca al repositorio ni al despliegue)
+dist-debug/
 
 # Variables de entorno locales (contienen la configuración de Firebase)
 .env

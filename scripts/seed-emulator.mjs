@@ -13,7 +13,7 @@ const EMULATOR_PROJECT_ID = 'demo-hepa';
  * Variables:
  *   FIRESTORE_EMULATOR_HOST   host del emulador (por defecto 127.0.0.1:8080)
  */
-import { initializeApp } from 'firebase/app';
+// El SDK de cliente no se usa aquí: los datos se siembran con el Admin SDK.
 
 const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080';
 const [host, portText] = EMULATOR_HOST.split(':');

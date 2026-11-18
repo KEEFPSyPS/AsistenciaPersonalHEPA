@@ -25,7 +25,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const PROD_PROJECT = 'asistenciabecarioshepa';
 const args = process.argv.slice(2);
 
 /** Lee el valor de `--clave valor`. */

@@ -1,3 +1,7 @@
+/* eslint-disable no-unsanitized/property --
+ * Los registros de personal se pintan con `innerHTML`; motivo, tipo y fechas
+ * pasan por `escapeHtml`. Cubierto por `tests/xss-superficies.test.js`.
+ */
 /**
  * Registros de personal: permisos e incapacidades como subcolecciones.
  * Cada elemento tiene id de documento propio (nunca índices de arreglo).

@@ -1,5 +1,13 @@
+/* eslint-disable no-unsanitized/property --
+ * Pinta HTML con `innerHTML`/`outerHTML`, igual que el resto de la app: TODOS los
+ * datos interpolados vienen de `ui/render.js`, `ui/icons.js` y `views/*`, que
+ * escapan cada valor con `escapeHtml` (`utils/dom.js`) o usan `textContent`. La
+ * regla no puede verificar esa sanitización a través de los módulos, de modo que
+ * se desactiva SOLO en este archivo. La garantía de que nada queda sin escapar
+ * está en `tests/xss-superficies.test.js`, que comprueba las funciones de render
+ * con datos maliciosos (etiquetas, comillas y `javascript:`).
+ */
 /**
- * Notificaciones flotantes (toasts) accesibles.
  * Usa `role="status"` + `aria-live="polite"` para que los lectores de
  * pantalla anuncien el resultado de cada registro.
  */

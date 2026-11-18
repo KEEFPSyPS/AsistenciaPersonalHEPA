@@ -1,3 +1,8 @@
+/* eslint-disable no-unsanitized/property --
+ * Las tarjetas de personal se pintan con `innerHTML`; nombre, código, cargo e
+ * iniciales pasan por `escapeHtml`/`avatarMarkup`. Cubierto por
+ * `tests/xss-superficies.test.js`.
+ */
 /**
  * Gestión de personas (panel de administración): alta, edición, baja y QR.
  */

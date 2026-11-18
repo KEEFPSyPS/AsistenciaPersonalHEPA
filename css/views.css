@@ -623,6 +623,233 @@
   font-weight: 800;
 }
 
+/* ------------------------------ Filtros (tarjeta) ------------------------------ */
+/*
+ * Móvil: la tarjeta arranca CERRADA y muestra su resumen en una línea
+ * («Todos los checks · QR y Manual · Todo el historial»), de forma que la lista
+ * de asistencias se ve casi de inmediato.
+ * Escritorio (>= 48rem): el panel queda abierto siempre y el botón solo
+ * conserva el título.
+ */
+.filters {
+  padding: 0;
+  overflow: hidden;
+}
+
+.filters__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--tap-target-lg);
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.filters__toggle-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-text-soft);
+}
+
+.filters__toggle-title {
+  flex: none;
+  font-weight: 700;
+}
+
+.filters__summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.filters__toggle-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-text-soft);
+  transition: rotate 0.15s ease;
+}
+
+.filters__toggle[aria-expanded='true'] .filters__toggle-chevron {
+  rotate: 180deg;
+}
+
+.filters__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+/* Chips: activo = relleno; inactivo = solo contorno. */
+.chip:not(.is-active) {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-soft);
+}
+
+.chip:not(.is-active) input {
+  accent-color: var(--color-text-muted);
+}
+
+.chip--all {
+  font-weight: 700;
+}
+
+/* Menú «Exportar»: un solo botón con las acciones agrupadas. */
+.export-menu {
+  position: relative;
+}
+
+.export-menu__toggle::after {
+  content: '';
+  width: 0.45em;
+  height: 0.45em;
+  margin-left: 0.15em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: 45deg;
+  translate: 0 -0.15em;
+}
+
+.export-menu__list {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.export-menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.export-menu__item:hover {
+  background: var(--color-surface-alt);
+}
+
+@media (min-width: 48rem) {
+  .filters__toggle {
+    pointer-events: none;
+  }
+
+  .filters__toggle-chevron {
+    display: none;
+  }
+
+  .filters__body {
+    display: flex !important;
+  }
+
+  .export-menu__list {
+    top: calc(100% + var(--space-1));
+    bottom: auto;
+  }
+}
+
+/* --------------------- Cabecera compacta en móvil (<= 47.99rem) --------------------- */
+/*
+ * Antes de la lista se veía primero la cabecera del panel (con nombre, rol,
+ * botones y pestañas) y después los filtros: la lista quedaba casi fuera de
+ * la pantalla. En el teléfono se compacta todo y los filtros se pegan bajo la
+ * cabecera; la lista empieza mucho antes.
+ */
+@media (max-width: 47.999rem) {
+  .app-shell {
+    padding-inline: max(var(--space-3), var(--safe-left)) max(var(--space-3), var(--safe-right));
+  }
+
+  #view-admin {
+    gap: var(--space-2);
+    padding-block: var(--space-1);
+  }
+
+  .admin-header {
+    gap: var(--space-2);
+    padding: var(--space-2) 0;
+  }
+
+  .admin-header__top {
+    gap: var(--space-2);
+  }
+
+  .admin-header__brand {
+    gap: var(--space-2);
+  }
+
+  /* El logo y el rol no aportan en el teléfono: el título y el usuario sí. */
+  .admin-header .brand-logo {
+    width: 28px;
+    height: 28px;
+  }
+
+  .admin-header__title {
+    font-size: var(--text-base);
+  }
+
+  .admin-header__role {
+    display: none;
+  }
+
+  .admin-header__actions .btn-icon {
+    width: var(--tap-target);
+    height: var(--tap-target);
+    min-width: var(--tap-target);
+    min-height: var(--tap-target);
+  }
+
+  .tabs {
+    gap: 0;
+    padding: 2px;
+  }
+
+  .tab {
+    min-height: 2.5rem;
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  /* Barra de filtros (resumen) pegajosa justo bajo la cabecera. El alto de la
+     cabecera compacta es fijo, así que la franja de los filtros y el
+     encabezado del día se pueden pegar debajo sin taparse. */
+  #filters-card {
+    position: sticky;
+    top: 6.5rem;
+    z-index: 15;
+  }
+
+  .log-list {
+    --log-sticky-top: 6.5rem;
+    max-height: none;
+    /* La lista es su propio contenedor de desplazamiento: así los
+       encabezados de día se pegan dentro de la lista y no sobre la página. */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 /* ------------------------------ Administración ------------------------------ */
 .admin-header {
   position: sticky;
@@ -770,32 +997,62 @@
 
 /* --------------------------- Asistencias por día --------------------------- */
 /*
- * La lista se pinta por días: un encabezado pegajoso y, dentro, las filas.
- * La fila es una CUADRÍCULA de 3 columnas [acción] [nombre y detalle] [hora].
- * La hora vive en su columna, alineada a la derecha: las insignias del centro
- * no pueden encimársele aunque el nombre sea largo.
+ * La lista se pinta por días con un encabezado fijo (sticky) y el número de
+ * registros. Cada fila es una CUADRÍCULA de tres columnas:
+ *
+ *   [icono] [nombre + código · acción + insignias] [hora]
+ *      auto          minmax(0, 1fr)                  max-content
+ *
+ * Reglas para que NADA se encime (incidente del 13/11):
+ *  - la columna de la hora es `max-content` (solo cabe la hora) y `nowrap`;
+ *  - la columna central tiene `min-width: 0` y todo su contenido `nowrap` con
+ *    elipsis: no puede crecer ni empujar a la hora;
+ *  - `contain: inline-size` en la fila evita que el contenido desborde la
+ *    propia cuadrícula; no hay `position: absolute` ni anchos en px.
  */
+.log-list {
+  --log-time-width: 4.5rem;
+}
+
 .log-group {
   display: flex;
   flex-direction: column;
+  position: static;
 }
 
 .log-group + .log-group .log-group__title {
   border-top: 1px solid var(--color-border);
 }
 
+/* Encabezado del día: se queda arriba mientras se recorre el día. */
 .log-group__title {
   position: sticky;
-  top: 0;
-  z-index: 1;
+  top: var(--log-sticky-top, 0);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
   padding: var(--space-2) var(--space-3);
   background: var(--color-surface-alt);
   color: var(--color-text-soft);
   font-size: var(--text-xs);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   border-bottom: 1px solid var(--color-border);
+}
+
+.log-group__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.log-group__count {
+  flex: none;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .log-group__list {
@@ -808,46 +1065,41 @@
   padding: var(--space-2);
 }
 
+/*
+ * La tarjeta de la lista NO recorta: si recortara (`overflow: hidden`), la
+ * lista dejaría de ser el contenedor de desplazamiento y los encabezados
+ * «sticky» (día y columnas) se pegarían al viewport, tapando filas.
+ */
+.log-card.list-card {
+  overflow: visible;
+}
+
+/*
+ * Filas: la de asistencia usa cuadrícula; `record-row` (permisos e
+ * incapacidades) conserva su flex. Ambas comparten tap mínimo y separadores.
+ */
 .log-row,
 .record-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: var(--tap-target-lg);
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--color-border);
-  min-height: var(--tap-target);
 }
 
-/* La fila de asistencia usa cuadrícula: nada se sale de su columna. */
 .log-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
   align-items: center;
   column-gap: var(--space-3);
-  row-gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
-}
-
-.log-row > * {
-  min-width: 0;
-}
-
-/* Columna 1: icono de la acción y, debajo, el botón de anular. */
-.log-row__cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  flex: none;
-}
-
-.log-row__delete {
-  width: 2.25rem;
-  height: 2.25rem;
-  min-width: 2.25rem;
-  min-height: 2.25rem;
-  border-radius: var(--radius-sm);
-  border-width: 1px;
+  padding-block: var(--space-2);
+  min-height: 3rem;
+  contain: inline-size;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 3.25rem;
+  cursor: pointer;
+  text-align: left;
 }
 
 .log-row:last-child,
@@ -855,6 +1107,17 @@
   border-bottom: 0;
 }
 
+.log-row:hover {
+  background: var(--color-surface-alt);
+}
+
+.log-row:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+
+
+/* Columna 1: icono de la acción, con color suave y fondo tintado muy ligero. */
 .log-row__icon,
 .record-row__icon {
   display: inline-flex;
@@ -868,34 +1131,44 @@
   color: var(--color-text-soft);
 }
 
-.log-row__icon--entrada {
+/* Los cuatro checks con los mismos tonos que el kiosco. */
+.log-row__icon[data-tone='entrada'] {
   color: var(--color-entrada);
-  background: rgb(37 99 235 / 12%);
+  background: color-mix(in srgb, var(--color-entrada) 12%, transparent);
 }
 
-.log-row__icon--comida {
+.log-row__icon[data-tone='comida'] {
   color: var(--color-comida);
-  background: rgb(217 119 6 / 12%);
+  background: color-mix(in srgb, var(--color-comida) 12%, transparent);
 }
 
-.log-row__icon--regreso {
+.log-row__icon[data-tone='regreso'] {
   color: var(--color-regreso);
-  background: rgb(5 150 105 / 12%);
+  background: color-mix(in srgb, var(--color-regreso) 12%, transparent);
 }
 
-.log-row__icon--salida {
+.log-row__icon[data-tone='salida'] {
   color: var(--color-salida);
-  background: rgb(220 38 38 / 12%);
+  background: color-mix(in srgb, var(--color-salida) 12%, transparent);
 }
 
 .log-row__icon--permiso {
   color: var(--color-accent);
-  background: rgb(37 99 235 / 12%);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
 .log-row__icon--incapacidad {
   color: var(--color-danger);
-  background: rgb(220 38 38 / 12%);
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+}
+
+/* Columna 2: nombre y línea secundaria. Todo recortado, nunca desbordado. */
+.log-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .log-row__main,
@@ -906,8 +1179,10 @@
 
 .log-row__name,
 .record-row__title {
+  display: block;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -918,34 +1193,61 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px var(--space-1);
+  min-width: 0;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
 /* Código del personal: monoespaciado discreto y atenuado. */
 .log-row__code {
-  font-family: var(--font-mono);
-  font-size: 0.95em;
-  letter-spacing: 0.02em;
-  color: var(--color-text-muted);
+
+/* Insignias discretas: minúsculas/mixtas, sin negrita pesada. */
+.chip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  flex: none;
+  max-width: 100%;
+  padding: 0.05em 0.5em;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
-.log-row__sep {
-  color: var(--color-border);
-}
-
-.log-row__action {
+.chip-badge--origin {
+  border-color: var(--color-border);
+  background: var(--color-surface);
   color: var(--color-text-soft);
-  font-weight: 600;
 }
 
-.log-row__meta .badge {
-  min-height: 1.5em;
+.chip-badge--pending {
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+  color: var(--color-text);
+}
+
+.chip-badge--alert {
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  color: var(--color-text);
+}
+
+/* El icono de la insignia hereda el color de aviso; el texto queda legible. */
+.chip-badge--pending .icon {
+  color: var(--color-warning);
+}
+
+.chip-badge--alert .icon {
+  color: var(--color-danger);
 }
 
 .log-row__note {
-  margin-top: var(--space-1);
+  display: block;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   overflow: hidden;
@@ -953,27 +1255,119 @@
   white-space: nowrap;
 }
 
-.log-row__side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 2px;
-  flex: none;
-}
-
-/* Hora en 24 h, legible y con cifras tabulares: todas las horas se alinean. */
+/* Columna 3: la hora. Ancho mínimo de la cifra y alineación a la derecha. */
 .log-row__time {
-  font-size: var(--text-lg);
-  font-weight: 800;
-  line-height: 1.1;
+  grid-column: 3;
+  justify-self: end;
+  min-width: var(--log-time-width);
+  text-align: right;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
   white-space: nowrap;
 }
 
+/* Solo para exportaciones/impresión: la fecha bajo la hora. */
 .log-row__date {
+  grid-column: 2 / -1;
+  justify-self: end;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+  letter-spacing: 0.01em;
+  color: var(--color-text-muted);
+}
+
+.log-row__sep {
+  flex: none;
+  color: var(--color-border);
+}
+
+.log-row__action {
+  flex: none;
+  color: var(--color-text-soft);
+}
+
+/* Insignias discretas: minúsculas/mixtas, sin negrita pesada. */
+.chip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  flex: none;
+  max-width: 100%;
+  padding: 0.05em 0.5em;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.chip-badge--origin {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-soft);
+}
+
+.chip-badge--pending {
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+  color: var(--color-text);
+}
+
+.chip-badge--alert {
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  color: var(--color-text);
+}
+
+/* El icono de la insignia hereda el color de aviso; el texto queda legible. */
+.chip-badge--pending .icon {
+  color: var(--color-warning);
+}
+
+.chip-badge--alert .icon {
+  color: var(--color-danger);
+}
+
+.log-row__note {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Columna 3: la hora. Ancho mínimo de la cifra y alineación a la derecha. */
+.log-row__time {
+  grid-column: 3;
+  justify-self: end;
+  min-width: var(--log-time-width);
+  text-align: right;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  white-space: nowrap;
+}
+
+/* Solo para exportaciones/impresi?n: la fecha bajo la hora. */
+.log-row__date {
+  grid-column: 2 / -1;
+  justify-self: end;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
@@ -1618,12 +2012,336 @@ body.has-toast .app-shell {
   .log-row {
     column-gap: var(--space-4);
   }
+}
 
-  .log-row__delete {
-    width: 2rem;
-    height: 2rem;
-    min-width: 2rem;
-    min-height: 2rem;
+/* --------------------- Estados de la lista (cargando, caché) --------------------- */
+.log-card {
+  min-width: 0;
+}
+
+.log-cache-note {
+  padding: var(--space-2) var(--space-3);
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-xs);
+  color: var(--color-text-soft);
+}
+
+/* Esqueletos: mismo alto que una fila real para no mover nada al llegar. */
+.log-skeleton {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
+  align-items: center;
+  column-gap: var(--space-3);
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.log-skeleton__icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--color-surface-alt);
+}
+
+.log-skeleton__lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.log-skeleton__lines span {
+  height: 0.7rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-alt);
+}
+
+.log-skeleton__lines span:first-child {
+  width: 55%;
+}
+
+.log-skeleton__lines span:last-child {
+  width: 35%;
+}
+
+.log-skeleton__time {
+  width: 3.5rem;
+  height: 0.9rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-alt);
+}
+
+/* Pulso suave, desactivado si el usuario pide menos movimiento. */
+.log-skeleton__icon,
+.log-skeleton__lines span,
+.log-skeleton__time {
+  animation: log-skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes log-skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .log-skeleton__icon,
+  .log-skeleton__lines span,
+  .log-skeleton__time {
+    animation: none;
   }
 }
 
+/* Encabezado de columnas: solo se ve en la vista de tabla (>= 768 px). */
+.log-header {
+  display: none;
+}
+
+.log-more {
+  padding: var(--space-3);
+  text-align: center;
+  border-top: 1px solid var(--color-border);
+}
+
+/* ---------------------------------------------------------------------------
+ * Tablet y escritorio (>= 48rem / 768 px): el historial pasa a TABLA.
+ *
+ * El mismo markup se recoloca en una cuadrícula con columnas:
+ *   Hora | Persona | Código | Acción | Origen | Estado
+ * El encabezado de columnas es decorativo (::before no; se pinta en la lista)
+ * y cada celda se coloca explícitamente: el orden del DOM no cambia.
+ * ------------------------------------------------------------------------- */
+@media (min-width: 48rem) {
+  /* La variable vive en la TARJETA: la heredan la lista y el encabezado. */
+  .log-card {
+    --log-columns: 5.5rem minmax(0, 1fr) 8.5rem 7.5rem 6.5rem 12rem;
+  }
+
+  .log-header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: var(--log-columns);
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface-alt);
+    border-bottom: 1px solid var(--color-border);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+
+  .log-header__cell:last-child {
+    text-align: right;
+  }
+
+  /* El encabezado del día se pega debajo del de columnas. */
+  .log-group__title {
+    top: calc(var(--log-sticky-top, 0) + 1.9rem);
+  }
+
+  .log-row {
+    grid-template-columns: var(--log-columns);
+    column-gap: var(--space-3);
+    min-height: var(--tap-target);
+    contain: layout paint style;
+    content-visibility: auto;
+  }
+
+  /* Hora en la primera columna, alineada a la izquierda como en una tabla. */
+  .log-row__time {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+    min-width: 0;
+    text-align: left;
+    font-weight: 700;
+  }
+
+  .log-row__body {
+    display: contents;
+  }
+
+  .log-row__name {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .log-row__icon {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: start;
+    align-self: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-left: -0.1rem;
+  }
+
+  /* El icono comparte celda con el nombre: el nombre deja su hueco. */
+  .log-row__name {
+    padding-left: 2rem;
+  }
+
+  .log-row__meta {
+    display: contents;
+  }
+
+  .log-row__code {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .log-row__sep {
+    display: none;
+  }
+
+  .log-row__action {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  .log-row__meta .chip-badge--origin {
+    grid-column: 5;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .log-row__meta .log-state {
+    grid-column: 6;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .log-row__note,
+  .log-row__date {
+    grid-column: 2 / 7;
+    grid-row: 2;
+  }
+
+  .log-row__date {
+    justify-self: end;
+  }
+}
+
+/* Escritorio ancho: columnas algo más generosas, la fila no se estira. */
+@media (min-width: 80rem) {
+  .log-card {
+    --log-columns: 6rem minmax(0, 1.4fr) 9rem 8rem 7rem 13rem;
+  }
+}
+
+/* --------------------- Detalle de una asistencia (sheet) --------------------- */
+/*
+ * Móvil: hoja inferior pegada abajo (bottom sheet), se puede cerrar con el
+ * botón, con Esc o tocando el fondo. Escritorio: modal centrado normal.
+ *
+ * El detalle NO lleva botón de cerrar en la esquina ni bloquea el fondo: la
+ * hoja ocupa el ancho completo y su botón «Cerrar» está en la barra de
+ * acciones, así que los clics no se pueden quedar atrapados por el fondo.
+ */
+.modal-overlay--sheet {
+  align-items: flex-end;
+  padding: 0;
+  background: none;
+  pointer-events: none;
+}
+
+.modal-overlay--sheet .modal--detail {
+  width: 100%;
+  max-width: 100%;
+  max-height: min(85dvh, 42rem);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding-bottom: var(--safe-bottom);
+  animation: sheet-in 0.18s ease-out;
+  /* La hoja sí recibe clics; el resto del fondo no (no hay nada que pulsar). */
+  pointer-events: auto;
+  box-shadow: var(--shadow-lg);
+}
+
+.modal__detail-head {
+  padding: var(--space-4) var(--space-5) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.modal__detail-head .modal__title {
+  padding-top: 0;
+  margin: 0 0 var(--space-1);
+}
+
+.modal__detail-head .modal__subtitle {
+  margin: 0;
+}
+
+.modal__detail-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-5);
+}
+
+.detail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.detail-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 40%) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+}
+
+.detail-row:last-child {
+  border-bottom: 0;
+}
+
+.detail-row dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.detail-row dd {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.detail-row__mono {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+@keyframes sheet-in {
+  from { transform: translateY(12%); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay--sheet .modal--detail {
+    animation: none;
+  }
+}
+
+@media (min-width: 48rem) {
+  /* Escritorio: modal centrado normal, con su fondo oscuro. */
+  .modal-overlay--sheet {
+    align-items: center;
+    padding: max(var(--space-3), var(--safe-top)) var(--space-3) max(var(--space-3), var(--safe-bottom));
+    background: rgb(6 13 24 / 70%);
+    pointer-events: auto;
+  }
+
+  .modal-overlay--sheet .modal--detail {
+    width: min(100%, 34rem);
+    max-height: calc(var(--viewport-height) - 2 * var(--space-4));
+    border-radius: var(--radius-lg);
+  }
+}

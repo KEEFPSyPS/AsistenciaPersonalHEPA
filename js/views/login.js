@@ -35,8 +35,17 @@ function clearFormError(errorId, fieldIds = []) {
   fieldIds.forEach((id) => byId(id)?.removeAttribute('aria-invalid'));
 }
 
-/** Conecta los dos formularios de la pantalla de acceso. */
-export function initLogin({ onSuccess, onCancel, onDeviceConfigured }) {
+/**
+ * Conecta los dos formularios de la pantalla de acceso.
+ *
+ * @param {object} [options]
+ * @param {(user: object) => void} [options.onSuccess] sesión de admin iniciada
+ * @param {() => void} [options.onCancel] «Volver al kiosco»
+ * @param {() => void} [options.onDeviceConfigured] dispositivo configurado
+ * @param {() => Promise<any>} [options.onUnlink] desvinculación robusta
+ *   (`unlinkDeviceFromPanel` en main.js); si no se pasa, se usa `unlinkDevice`
+ */
+export function initLogin({ onSuccess, onCancel, onDeviceConfigured, onUnlink } = {}) {
   /* -------------------- Configuración del dispositivo -------------------- */
   byId('device-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -113,7 +122,10 @@ export function initLogin({ onSuccess, onCancel, onDeviceConfigured }) {
       const button = event.target.closest('[data-action="unconfigure-device"]');
       button?.setAttribute('aria-busy', 'true');
       try {
-        await unlinkDevice();
+        // `onUnlink` cierra el panel y la sesión del admin, cancela listeners y
+        // pase lo que pase deja el kiosco visible (main.js). Sin él se usa la
+        // desvinculación directa (por ejemplo en una prueba aislada).
+        await (onUnlink ? onUnlink() : unlinkDevice());
         showToast(MESSAGES.deviceUnlinked, 'info');
         onDeviceConfigured?.();
       } catch {

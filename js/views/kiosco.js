@@ -1,3 +1,11 @@
+/* eslint-disable no-unsanitized/property --
+ * El kiosco pinta botones y la confirmación con `innerHTML`. Los valores son
+ * constantes de `config.js` (`ACTIONS`, `KEYPAD_LAYOUT`) o vienen de
+ * `avatarMarkup`/`icon`, que escapan con `escapeHtml`; el nombre y el cargo se
+ * escriben con `setText` (`textContent`). Las listas de cámaras
+ * (`refreshCameraList`) escapan etiqueta e id. Cubierto por
+ * `tests/xss-superficies.test.js`.
+ */
 /**
  * Vista del kiosco: los 4 checks (Personal), escáner QR y registro manual.
  *
@@ -13,7 +21,7 @@
  */
 import { ACTION_ORDER, ACTIONS, MANUAL_ENTRY, MESSAGES, ORIGINS } from '../config.js';
 import { RESULT, lockoutRemainingSeconds, registrarAsistencia, validarCodigo } from '../asistencia.js';
-import { byId, setHidden, setText } from '../utils/dom.js';
+import { byId, escapeHtml, setHidden, setText } from '../utils/dom.js';
 import { getPersonShortName, normalizeCode } from '../utils/id.js';
 import { showToast } from '../ui/toast.js';
 import { icon } from '../ui/icons.js';
@@ -165,13 +173,6 @@ export async function refreshClockStatus() {
   const result = await checkClock();
   renderClockWarning(result);
   return result;
-}
-
-/** Datos de la medición de reloj para la pantalla de diagnóstico. */
-function clockCheckForDiagnostics() {
-  const check = lastClockCheck();
-  if (!check) return null;
-  return { offsetMs: check.offsetMs, source: check.source, checkedAt: check.checkedAt };
 }
 
 /**

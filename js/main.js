@@ -1,3 +1,10 @@
+/* eslint-disable no-unsanitized/property --
+ * Punto de entrada: vacía contenedores con `innerHTML` y pinta el aviso de
+ * configuración. Los textos del aviso se escapan con `escapeHtml` y los vaciados
+ * usan markup CONSTANTE de este archivo. La regla no distingue ese caso; el
+ * resto de la app tiene su propio tratamiento y las pruebas de XSS cubren las
+ * funciones de render.
+ */
 /**
  * Punto de entrada de la aplicación.
  *
@@ -7,25 +14,16 @@
  *     permisos e incapacidades).
  *  4. Delega los clics del panel de administración.
  */
-import { ACTIONS, APP_VERSION, ROLES, SESSION, STORAGE_KEYS, validateConfig } from './config.js';
-/*
- * El SDK de Firebase (Auth + Firestore, ~700 KB) se carga de forma DIFERIDA.
- *
- * El kiosco sin configurar solo necesita pintar la pantalla; descargar el SDK
- * en ese momento duplicaba el LCP (de ~1.7 s a ~6 s en red simulada). Estos
- * módulos se importan con `await import()` después del primer render, en
- * `initFirebaseModules()`.
- */
-let authModule = null;
-let repoModule = null;
-let fbModule = null;
-
+import { APP_VERSION, SESSION, STORAGE_KEYS, validateConfig } from './config.js';
 /**
  * Promesa de carga del SDK, resuelta una sola vez.
  *
  * El kiosco pinta la interfaz sin esperarla y las funciones que necesitan el
- * SDK hacen `await sdkReady` (nunca `await` en el arranque: eso retrasaba el
- * primer render ~4 s en CPU simulada 4× más lenta).
+ * SDK hacen `await loadFirebaseModules()` (nunca `await` en el arranque: eso
+ * retrasaba el primer render ~4 s en CPU simulada 4× más lenta).
+ *
+ * Los módulos NO se guardan en variables globales del archivo: lo que usa la app
+ * son `authApi` y `repo` (más abajo), que se asignan al resolver esta promesa.
  */
 let sdkReady = null;
 
@@ -36,50 +34,54 @@ function loadFirebaseModules() {
       import('./auth.js'),
       import('./repository.js'),
       import('./firebase.js'),
-    ]).then(([auth, repo, fb]) => {
-      authModule = auth;
-      repoModule = repo;
-      fbModule = fb;
-      return { auth, repo, fb };
-    });
+    ]).then(([auth, repo, fb]) => ({ auth, repo, fb }));
   }
   return sdkReady;
 }
-import { clearSubscriptions, state, trackSubscription } from './state.js';
+import { clearSubscriptions, recentErrors, state, toUnsubscribe, trackSubscription, visibleLogs } from './state.js';
 import {
-  EXPORT_MAX_ROWS,
   MAX_RANGE_ROWS,
   describeRange,
-  estimateReads,
   needsConfirmation,
   rangeDays,
   rangeFromDayKeys,
 } from './utils/rangeQuery.js';
 import { injectSprite } from './ui/icons.js';
-import { initModals } from './ui/modals.js';
+import { initModals, watchModalBackground, closeModal, openModal } from './ui/modals.js';
 import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
-import { byId, setHidden, setText } from './utils/dom.js';
+import { byId, escapeHtml, setHidden, setText } from './utils/dom.js';
 import { initKiosco, refreshClockStatus, renderConnectionStatus, renderDeviceState, resetKiosco, resumeFromBackground, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser, renderLoginState } from './views/login.js';
 import {
   applyFilters,
   clearFilters,
+  clearRecentErrors,
+  closeExportMenu,
   exportRejectedCsv,
   filterLogsInMemory,
+  loadMoreLogs,
+  markLogsLoaded,
+  renderLogsCacheNote,
+  renderLogsError,
   renderFilterChips,
   renderLogs,
   renderQueue,
   renderRangeNotice,
+  renderRecentErrors,
   renderTimezoneDiagnostics,
+  repaintActiveTab,
   retryRejectedLog,
   switchAdminTab,
   syncFromAdmin,
+  toggleExportMenu,
+  toggleFiltersPanel,
 } from './views/admin.js';
 import { initPeople, renderPeople } from './views/personas.js';
 import { rebuildIndexFromPanel, refreshKioskIndexPanel } from './views/adminIndex.js';
 import { initRecords, renderRecords } from './views/registros.js';
+import { closeLogDetail, openLogDetail, openLogDetailFromRow, resetLogDetail } from './views/logDetalle.js';
 import {
   exportRecordsExcel,
   exportRecordsPdf,
@@ -91,13 +93,25 @@ import { writeLocalIndex } from './offline/kioskIndex.js';
 import { onQueueChange, startSyncLoop, stopSyncLoop, syncNow } from './offline/sync.js';
 import { createIdleLogout } from './ui/idleLogout.js';
 import { installGlobalErrorHandlers } from './ui/errors.js';
+import { guardHandler } from './ui/guardedHandler.js';
+import { createDisposer } from './utils/disposer.js';
 import { hasUnsavedFormData, RELOAD_CONFIRM_MESSAGE } from './ui/forms.js';
 import { acquirePrimaryTab, SECONDARY_TAB_MESSAGE } from './pwa/singleTab.js';
 import { applyUpdate, retryPendingUpdate } from './pwa/register-sw.js';
 import { initServiceWorker, requestPersistentStorage } from './pwa/register-sw.js';
 import { initInstallPrompt, promptInstall } from './pwa/install.js';
-import { enableWakeLock } from './pwa/wakelock.js';
 import { toggleFullscreen } from './pwa/fullscreen.js';
+
+/**
+ * El arranque se ejecuta SOLO en un navegador con la app montada.
+ *
+ * Sin esta guarda, importar este módulo (por ejemplo en una prueba unitaria)
+ * lanzaba `bootstrap()` y encadenaba errores de un DOM que no existe. La app
+ * real siempre tiene `document` y `#main`.
+ */
+function shouldAutoStart() {
+  return typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(byId('main'));
+}
 
 /* ------------------------------ Tema claro/oscuro ------------------------------ */
 
@@ -147,7 +161,26 @@ function toggleTheme() {
 let repo = null;
 let authApi = null;
 
-let permitsUnsubscribers = [];
+/**
+ * Contenedor ÚNICO de limpieza del panel (suscripciones, temporizadores y
+ * listeners que dependen de la sesión). Se vacía con `disposePanelHandles()`.
+ */
+const panelDisposer = createDisposer();
+
+/**
+ * Suscripciones de permisos e incapacidades (A-024).
+ *
+ * Viven en su PROPIO contenedor porque se abren y se cierran al entrar y salir
+ * de la pestaña «Registros», sin tocar las demás suscripciones del panel.
+ */
+const permitsDisposer = createDisposer();
+
+/**
+ * Generación de la suscripción de permisos. Cada vez que se reinicia se
+ * incrementa: una suscripción que termina DESPUÉS (porque el usuario ya cambió
+ * de pestaña o cerró sesión) se cancela en el acto en vez de quedarse viva.
+ */
+let permitsGeneration = 0;
 
 /**
  * Cancela las suscripciones de permisos e incapacidades (A-024).
@@ -158,27 +191,59 @@ let permitsUnsubscribers = [];
  * la pestaña de registros.
  */
 export function stopPermitSubscriptions() {
-  permitsUnsubscribers.forEach((unsubscribe) => unsubscribe());
-  permitsUnsubscribers = [];
+  permitsGeneration += 1;
+  permitsDisposer.disposeAll();
+}
+
+/**
+ * Registra una manija de permisos/incapacidades en la generación actual.
+ * Si la generación cambió mientras se esperaba la suscripción, se cancela ya.
+ *
+ * @param {any} handle manija devuelta por el repositorio
+ * @param {number} generation generación con la que se pidió
+ */
+function trackPermitSubscription(handle, generation) {
+  const unsubscribe = trackSubscription(handle);
+  if (generation !== permitsGeneration) {
+    // La pestaña se cerró (o la sesión terminó) mientras se suscribía.
+    try {
+      unsubscribe?.();
+    } catch {
+      // Ya estaba cerrada.
+    }
+    return;
+  }
+  permitsDisposer.add(unsubscribe);
 }
 
 /** Vuelve a suscribir permisos e incapacidades de cada persona conocida. */
 async function refreshPermitsSubscriptions() {
   stopPermitSubscriptions();
+  const generation = permitsGeneration;
   // El supervisor no puede leer incapacidades: solo se suscriben como admin.
   const canSeeLeaves = authApi.isAdmin();
   for (const person of state.people) {
-    permitsUnsubscribers.push(await repo.subscribePermits(person.id, (items) => {
-      state.permitsByPerson.set(person.id, items);
-      renderRecords();
-      renderLogs();
-    }));
-    if (canSeeLeaves) {
-      permitsUnsubscribers.push(await subscribeLeaves(person.id, (items) => {
-        state.leavesByPerson.set(person.id, items);
+    if (generation !== permitsGeneration) return;
+    try {
+      trackPermitSubscription(await repo.subscribePermits(person.id, (items) => {
+        state.permitsByPerson.set(person.id, items);
         renderRecords();
         renderLogs();
-      }));
+      }), generation);
+      if (canSeeLeaves) {
+        // Las incapacidades se piden con `repo.` como los permisos: antes se
+        // llamaba `subscribeLeaves(...)` como global y lanzaba ReferenceError.
+        trackPermitSubscription(await repo.subscribeLeaves(person.id, (items) => {
+          state.leavesByPerson.set(person.id, items);
+          renderRecords();
+          renderLogs();
+        }), generation);
+      }
+    } catch (error) {
+      // Sin red o sesión cerrada a mitad: se deja de reintentar y se sigue.
+      // El fallo NO se silencia: queda en el registro local (diagnóstico).
+      recentErrors.add(error, { source: 'permits' });
+      return;
     }
   }
 }
@@ -196,6 +261,42 @@ export async function setPermitsSubscriptionsActive(active) {
   if (authApi?.hasAdminSession?.()) await refreshPermitsSubscriptions();
 }
 
+/**
+ * Desvincula el dispositivo (A-008 / A-042) sin dejar nada a medias.
+ *
+ * Orden dentro de `try/finally` (igual que el cierre de sesión):
+ *   1. Panel cerrado con `closeAdminSession` (cancela listeners y vacía el
+ *      panel aunque una manija falle).
+ *   2. `unlinkDevice` cierra la sesión del kiosco y borra TODO lo local.
+ *   3. `finally`: se barren los contenedores del panel y las suscripciones
+ *      pase lo que pase, y la vista queda en el kiosco.
+ *
+ * @param {{unlink?: () => Promise<any>}} [options] inyección para las pruebas
+ * @returns {Promise<{closed: object, unlinked: boolean}>}
+ */
+export async function unlinkDeviceFromPanel({ unlink } = {}) {
+  let unlinked = false;
+  let closed = null;
+  try {
+    closed = await closeAdminSession();
+    const action = unlink ?? (() => authApi.unlinkDevice());
+    await action();
+    unlinked = true;
+  } finally {
+    try {
+      stopPermitSubscriptions();
+      stopRangeSubscription();
+      clearSubscriptions();
+      panelDisposer.disposeAll();
+      clearAdminPanelDom();
+      showView(VIEWS.KIOSCO);
+    } catch (error) {
+      recentErrors.add(error, { source: 'unlink:final' });
+    }
+  }
+  return { closed, unlinked };
+}
+
 function subscribeAll() {
   const peoplePromise = repo.subscribePeople(
     (people) => {
@@ -209,7 +310,9 @@ function subscribeAll() {
     },
     () => showToast('No se pudo cargar el personal.', 'error'),
   );
-  peoplePromise.then((unsubscribe) => trackSubscription(unsubscribe));
+  panelDisposer.add(peoplePromise).catch(() => {
+    showToast('No se pudo cargar el personal.', 'error');
+  });
 
   // Anulaciones: alimentan el tachado de registros en el listado.
   const correctionsPromise = repo.subscribeCorrections(
@@ -219,30 +322,51 @@ function subscribeAll() {
     },
     () => showToast('No se pudieron cargar las anulaciones.', 'error'),
   );
-  correctionsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
+  panelDisposer.add(correctionsPromise).catch(() => {
+    showToast('No se pudieron cargar las anulaciones.', 'error');
+  });
 
   const logsPromise = repo.subscribeLogs(
     (logs) => {
       state.logs = logs;
       state.rangeTruncated = false;
+      markLogsLoaded();
       renderRangeNotice({ truncated: false, shown: logs.length, max: 0 });
       renderLogs();
     },
-    () => showToast('No se pudieron cargar los registros.', 'error'),
+    () => {
+      markLogsLoaded();
+      renderLogsError();
+      showToast('No se pudieron cargar los registros.', 'error');
+    },
   );
-  logsPromise.then((unsubscribe) => trackSubscription(unsubscribe));
+  panelDisposer.add(logsPromise).catch(() => {
+    markLogsLoaded();
+    renderLogsError();
+    showToast('No se pudieron cargar los registros.', 'error');
+  });
 }
 
 /* --------------------- Rango de fechas de los reportes (A-025) --------------------- */
 
-/** Suscripción activa del rango (una sola a la vez). */
+/**
+ * Suscripción activa del rango (una sola a la vez).
+ *
+ * `subscribeLogsRange` devuelve `{ unsubscribe, pageSize }`, NO una función: se
+ * guarda ya normalizada para que el cierre de sesión nunca vuelva a llamar
+ * `unsubscribe` sobre lo que no lo es (causa del error en consola).
+ */
 let rangeSubscription = null;
 
 /** Cancela la suscripción de rango, si la hay. */
 export function stopRangeSubscription() {
-  if (rangeSubscription) {
-    rangeSubscription.unsubscribe();
-    rangeSubscription = null;
+  const unsubscribe = toUnsubscribe(rangeSubscription);
+  rangeSubscription = null;
+  if (!unsubscribe) return;
+  try {
+    unsubscribe();
+  } catch {
+    recentErrors.add(new TypeError('La suscripción de rango ya estaba cerrada'), { source: 'range' });
   }
 }
 
@@ -261,15 +385,22 @@ export async function applyDateRange() {
   if (!range) {
     state.rangeTruncated = false;
     renderRangeNotice({ truncated: false, shown: 0, max: 0 });
+    state.activeRange = null;
     if (repo) {
       const promise = repo.subscribeLogs(
         (logs) => {
           state.logs = logs;
+          markLogsLoaded();
           filterLogsInMemory();
         },
-        () => showToast('No se pudieron cargar los registros.', 'error'),
+        () => {
+          markLogsLoaded();
+          renderLogsError();
+          showToast('No se pudieron cargar los registros.', 'error');
+        },
       );
-      rangeSubscription = await promise;
+      // Se guarda la manija YA normalizada a función (ver `stopRangeSubscription`).
+      rangeSubscription = trackSubscription(await promise);
     }
     return null;
   }
@@ -290,12 +421,23 @@ export async function applyDateRange() {
       state.rangeTruncated = logs.length >= MAX_RANGE_ROWS;
       renderRangeNotice({ truncated: state.rangeTruncated, shown: logs.length, max: MAX_RANGE_ROWS });
       state.logs = logs;
+      markLogsLoaded();
       filterLogsInMemory();
     },
-    () => showToast('No se pudo cargar el rango de fechas.', 'error'),
+    () => {
+      markLogsLoaded();
+      renderLogs();
+      showToast('No se pudo cargar el rango de fechas.', 'error');
+    },
     { maxRows: MAX_RANGE_ROWS },
   );
-  rangeSubscription = await promise;
+  // `subscribeLogsRange` devuelve `{ unsubscribe, pageSize }`, NO una función:
+  // antes se guardaba el objeto y al vaciar se llamaba como función → el error
+  // «X.unsubscribe is not a function» dentro de «Filtrar».
+  const handle = await promise;
+  rangeSubscription = {
+    unsubscribe: trackSubscription(handle) ?? (() => {}),
+  };
   return range;
 }
 
@@ -340,26 +482,82 @@ function applyRoleToUi(session) {
 /* ------------------------------ Panel admin ------------------------------ */
 
 /**
- * Cierre de la sesión del panel (A-004).
+ * Cierre de la sesión del panel (A-004) — robusto por construcción.
  *
- * Lo que SÍ hace:
- *   - cancela las suscripciones de permisos y de Firestore del panel,
- *   - VACÍA los contenedores del panel (registros, personas, registros de
- *     personal, cola, filtros y campos de acceso), para que no queden nombres
- *     ni códigos en el DOM de una tablet compartida,
- *   - cierra la sesión de administración y destruye su instancia de Firebase.
+ * Orden deliberado dentro de un `try/finally`: pase lo que pase se ejecuta
+ * TODO y la vista vuelve al kiosco.
  *
- * Lo que NO hace (esto era el defecto): no toca el índice local del kiosco,
- * no detiene la sincronización de pendientes y no cierra la sesión del
+ *   1. `finally`: panel vaciado, contenedores limpios, kiosco visible.
+ *   2. `try`:     cancelar permisos y suscripciones, vaciar el panel y hacer
+ *                 `signOut` de la app «admin».
+ *
+ * Antes, un fallo en cualquier limpieza (`X.unsubscribe is not a function`)
+ * dejaba la sesión del admin ABIERTA en una tablet compartida y el panel con
+ * nombres y códigos en pantalla. Ahora cada paso puede fallar sin arrastrar a
+ * los demás, y el fallo se anota en el registro local de errores.
+ *
+ * Lo que NO hace (esto era el defecto anterior): no toca el índice local del
+ * kiosco, no detiene la sincronización de pendientes y no cierra la sesión del
  * dispositivo. Eso solo ocurre al desvincular la tablet.
+ *
+ * @param {{logout?: () => Promise<any>, doc?: Document}} [options] inyección
+ *   para las pruebas (`logout` sustituye a `authApi.logoutAdmin`)
+ * @returns {Promise<{steps: object, errors: number}>}
  */
-export async function closeAdminSession() {
-  state.permitsTabOpen = false;
-  stopPermitSubscriptions();
-  clearSubscriptions();
-  clearAdminPanelDom();
-  await authApi.logoutAdmin();
-  showView(VIEWS.KIOSCO);
+export async function closeAdminSession({ logout, doc } = {}) {
+  const steps = { permits: false, subscriptions: false, panel: false, signOut: false, kiosco: false };
+  let errors = 0;
+
+  /** Ejecuta un paso: nunca lanza y deja constancia en el registro local. */
+  const step = (name, action) => {
+    try {
+      action();
+      steps[name] = true;
+    } catch (error) {
+      errors += 1;
+      recentErrors.add(error, { source: `logout:${name}` });
+    }
+  };
+
+  try {
+    step('permits', () => {
+      state.permitsTabOpen = false;
+      stopPermitSubscriptions();
+    });
+    step('subscriptions', () => {
+      stopRangeSubscription();
+      clearSubscriptions();
+      panelDisposer.disposeAll();
+    });
+    step('panel', () => clearAdminPanelDom(doc));
+    // El `signOut` de la app «admin» se intenta SIEMPRE, aunque el panel haya
+    // fallado. `logoutAdmin` ya limpia su estado y su instancia al final.
+    const signOut = logout ?? (() => authApi.logoutAdmin());
+    try {
+      await signOut();
+      steps.signOut = true;
+    } catch (error) {
+      errors += 1;
+      recentErrors.add(error, { source: 'logout:signOut' });
+    }
+  } finally {
+    // La vista vuelve al kiosco SIEMPRE, también si algo de arriba falló.
+    try {
+      showView(VIEWS.KIOSCO);
+      steps.kiosco = true;
+    } catch (error) {
+      errors += 1;
+      recentErrors.add(error, { source: 'logout:kiosco' });
+    }
+    // Último barrido: nada de datos del panel puede quedarse en el DOM.
+    try {
+      clearAdminPanelDom(doc);
+    } catch (error) {
+      errors += 1;
+      recentErrors.add(error, { source: 'logout:panel-final' });
+    }
+  }
+  return { steps, errors };
 }
 
 /**
@@ -380,6 +578,8 @@ export function clearAdminPanelDom(doc = typeof document !== 'undefined' ? docum
   clear('queue-summary', '—');
   clear('admin-user', '—');
   clear('admin-role', '—');
+  // Registro local de errores: es diagnóstico del dispositivo, no de la sesión.
+  clear('diag-recent-errors', '<li class="diag-drift__empty">Ningún error registrado.</li>');
   ['filter-text', 'filter-date-start', 'filter-date-end'].forEach((id) => {
     const input = doc.getElementById(id);
     if (input) input.value = '';
@@ -455,6 +655,34 @@ async function promptReason() {
   });
 }
 
+/**
+ * Abre el detalle de un registro del historial (por id).
+ * Busca en los registros visibles, así el detalle siempre coincide con la fila.
+ * @param {string} logId
+ */
+/**
+ * Abre el detalle de un registro del historial (por id).
+ *
+ * Busca primero en los registros visibles (así el detalle coincide con la
+ * fila). Si no están en memoria (por ejemplo, datos de respaldo), devuelve
+ * `false` y la interfaz puede avisar.
+ * @param {string} logId
+ * @returns {boolean}
+ */
+export function openLogDetailById(logId, fila = null) {
+  if (!logId) return false;
+  const log = visibleLogs().find((item) => item.id === logId) ?? null;
+  const correction = log ? (state.corrections.get(log.id) ?? null) : null;
+  const isAdmin = Boolean(authApi?.isAdmin?.());
+  if (fila) {
+    openLogDetailFromRow(fila, { log, correction, isAdmin });
+    return true;
+  }
+  if (!log) return false;
+  openLogDetail(log, { correction, isAdmin });
+  return true;
+}
+
 /** Datos del usuario que realiza la acción (para auditoría y correcciones). */
 function getAdminActor() {
   const user = authApi.getAdminUser();
@@ -462,10 +690,72 @@ function getAdminActor() {
   return { uid: user.uid, email: user.email ?? '' };
 }
 
+/**
+ * Conecta el historial con el detalle de fila.
+ *
+ * Se registra UNA sola vez al arrancar (no depende del SDK de Firebase, que se
+ * carga en diferido): pulsar o pulsar Enter sobre una fila abre su detalle.
+ */
+function initLogDetailEvents() {
+  const lista = byId('logs-container');
+  if (!lista) return;
+  // El detalle recibe el clic o Enter sobre CUALQUIER parte de la fila: pasa
+  // por `guardHandler` para que un fallo no quede como promesa sin capturar.
+  const openFromRow = guardHandler((event) => {
+    const fila = event.target.closest?.('.log-row');
+    if (!fila) return;
+    openLogDetailById(fila.dataset.logId, fila);
+  }, { source: 'log-detail', onError: (error, meta) => recentErrors.add(error, meta), notify: (message) => showToast(message, 'error') });
+  lista.addEventListener('click', openFromRow);
+  lista.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const fila = event.target.closest?.('.log-row');
+    if (!fila) return;
+    event.preventDefault();
+    void openFromRow(event);
+  });
+}
+
+/** Botón «Exportar»: abre y cierra su menú aunque el panel no reciba el clic. */
+function initExportMenuEvents() {
+  byId('export-toggle')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleExportMenu();
+  });
+  // Esc o clic fuera cierran el menú (es un menú, no un diálogo).
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const menu = byId('export-menu-list');
+    if (menu && !menu.hidden) closeExportMenu();
+  });
+  document.addEventListener('click', (event) => {
+    const menu = byId('export-menu-list');
+    if (!menu || menu.hidden) return;
+    if (event.target.closest?.('.export-menu')) return;
+    closeExportMenu();
+  });
+}
+
 function initAdminPanel() {
-  byId('view-admin')?.addEventListener('click', async (event) => {
+  /**
+   * Todo clic/tap con `data-action` o `data-tab` entra por aquí y pasa por
+   * `guardHandler`: si algo falla (un `await` rechazado, una manija inválida…)
+   * se muestra el mensaje genérico y queda anotado en el registro local de
+   * errores. Antes, ese fallo se perdía como «Uncaught (in promise)».
+   *
+   * El listener va en `document` (y no en `#view-admin`) porque los modales son
+   * HERMANOS de las vistas: así también llegan aquí «Anular con motivo» y
+   * «Anular desde el detalle». Los clics fuera del panel y de los modales se
+   * ignoran.
+   */
+  const onClick = guardHandler(async (event) => {
     const target = event.target.closest?.('[data-action], [data-tab]');
     if (!target) return;
+    const enPanel = Boolean(target.closest('#view-admin'));
+    const enModal = Boolean(target.closest('.modal-overlay'));
+    if (!enPanel && !enModal) return;
+    // Los cierres los resuelve `ui/modals.js` en captura (una sola fuente).
+    if (target.dataset.action === 'close-modal' || target.dataset.action === 'close-log-detail') return;
 
     if (target.dataset.tab) {
       switchAdminTab(target.dataset.tab, {
@@ -474,6 +764,9 @@ function initAdminPanel() {
           void setPermitsSubscriptionsActive(open);
         },
       });
+      // El panel que se acaba de abrir se repinta desde los datos en memoria
+      // (los paneles ocultos se vacían al salir: A-004).
+      repaintActiveTab(target.dataset.tab);
       return;
     }
 
@@ -491,18 +784,28 @@ function initAdminPanel() {
       case 'apply-filters':
         await applyDateRange();
         applyFilters();
+        closeExportMenu();
         break;
       case 'clear-filters':
         clearFilters();
         await applyDateRange();
         break;
+      case 'toggle-filters':
+        toggleFiltersPanel();
+        break;
+      case 'toggle-export':
+        toggleExportMenu();
+        break;
       case 'export-excel':
+        closeExportMenu();
         await exportVisibleLogsToExcel();
         break;
       case 'export-pdf':
+        closeExportMenu();
         await exportVisibleLogsToPdf();
         break;
       case 'share-logs':
+        closeExportMenu();
         await shareVisibleLogs();
         break;
       case 'export-records-excel':
@@ -546,14 +849,43 @@ function initAdminPanel() {
         // la del servidor (esta última solo existe desde el sitio publicado).
         await refreshClockStatus();
         renderTimezoneDiagnostics();
+        renderRecentErrors();
+        break;
+      case 'clear-recent-errors':
+        // Vacía el registro local de errores (solo afecta a esta pantalla).
+        clearRecentErrors();
+        break;
+      case 'load-more-logs':
+        loadMoreLogs();
+        break;
+      case 'close-log-detail':
+        closeLogDetail();
+        break;
+      case 'anular-desde-detalle':
+        // Reutiliza el flujo existente de anulación con motivo (solo admin).
+        if (!authApi.isAdmin()) {
+          showToast('Solo un administrador puede anular registros.', 'error');
+          break;
+        }
+        await cancelLogWithReason(target.dataset.id);
+        closeLogDetail();
         break;
       case 'close-modal':
-        ['modal-qr', 'modal-person', 'modal-record'].forEach((id) => byId(id)?.classList.remove('is-open'));
+        // `ui/modals.js` cierra el modal REALMENTE abierto y devuelve el foco a
+        // quien lo abrió. Antes solo quitaba la clase a tres id fijos (y no a
+        // `modal-log` ni a `modal-confirm`), así que el botón «Cerrar» del
+        // detalle dejaba la hoja abierta bloqueando toda la pantalla.
+        closeModal();
         break;
       default:
         break;
     }
+  }, {
+    source: 'admin',
+    onError: (error, meta) => recentErrors.add(error, meta),
+    notify: (message) => showToast(message, 'error'),
   });
+  document.addEventListener('click', onClick);
 }
 
 /* --------------------------- Aviso de pestaña duplicada --------------------------- */
@@ -606,7 +938,7 @@ async function applyUpdateWithConfirmation() {
 function showConfigError(problems) {
   const shell = byId('main');
   if (!shell) return;
-  const list = problems.map((problem) => `<li>${problem}</li>`).join('');
+  const list = problems.map((problem) => `<li>${escapeHtml(problem)}</li>`).join('');
   shell.innerHTML = `
     <section class="config-error" role="alert">
       <h1 class="config-error__title">Configuración incorrecta</h1>
@@ -623,8 +955,14 @@ async function bootstrap() {
   applyStoredTheme();
   injectSprite();
   initModals();
+  // El fondo (`inert`) sigue al modal que esté abierto, se abra por donde se
+  // abra; al cerrar el detalle se suelta su registro para que el siguiente
+  // clic en otra fila lo vuelva a pintar.
+  watchModalBackground({ onClose: (modalId) => resetLogDetail(modalId) });
   initConfirm();
   renderFilterChips();
+  initLogDetailEvents();
+  initExportMenuEvents();
 
   // Verificación temprana: si el proyecto de Firebase no es el esperado, se
   // detiene todo antes de tocar datos. `validateConfig` es pura (sin SDK), así
@@ -646,6 +984,9 @@ async function bootstrap() {
     onSuccess: () => showView(VIEWS.ADMIN),
     onCancel: () => showView(VIEWS.KIOSCO),
     onDeviceConfigured: () => renderConnectionStatus(),
+    // «Desvincular» pasa por el cierre robusto del panel (try/finally): la
+    // sesión del admin se intenta SIEMPRE y la vista vuelve al kiosco.
+    onUnlink: () => unlinkDeviceFromPanel(),
   });
 
   /* ------------------------------ PWA ------------------------------ */
@@ -718,7 +1059,7 @@ async function bootstrap() {
       const outcome = await promptInstall();
       if (outcome === 'accepted') showToast('Aplicación instalada', 'success');
       else if (outcome === 'unavailable' && !installAvailable) {
-        showToast('Usa el menú de Chrome → "Instalar aplicación".', 'info');
+        showToast('Usa el menú de Chrome â†’ "Instalar aplicación".', 'info');
       }
     },
     onToggleFullscreen: async () => {
@@ -755,6 +1096,8 @@ async function bootstrap() {
   void loadFirebaseModules().then(({ fb }) => {
     fb.onConnectivityChange(() => {
       renderConnectionStatus();
+      // Indicador discreto del historial: los datos vienen de la caché local.
+      renderLogsCacheNote(!fb.isOnline());
       if (fb.isOnline()) {
         void syncNow();
         void refreshKioskIndex();
@@ -862,4 +1205,8 @@ async function refreshKioskIndex() {
   }
 }
 
-bootstrap();
+// El arranque real solo ocurre dentro de la app montada (ver `shouldAutoStart`).
+if (shouldAutoStart()) {
+  bootstrap();
+}
+

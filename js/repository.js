@@ -13,9 +13,8 @@
  * lectura de UN documento (`getDoc`) y nunca consulta la colección, de modo
  * que las reglas de la Fase 5 puedan negar `list` al rol kiosco.
  */
-import { getAdminFirebase, getKioskFirebase, isOnline } from './firebase.js';
+import { getAdminFirebase, getKioskFirebase } from './firebase.js';
 import {
-  auditPath,
   kioskIndexPath,
   leavePath,
   leavesPath,
@@ -32,7 +31,6 @@ import { createUuid, normalizeCode } from './utils/id.js';
 import { chunk } from './utils/kioskIndexModel.js';
 import {
   removePersonFromIndex,
-  updateKioskIndexTransactional,
   upsertPersonInIndex,
 } from './admin/kioskIndexAdmin.js';
 
@@ -407,13 +405,10 @@ export async function createLog(log) {
  */
 export async function logExistsOnServer(logId) {
   const { db, doc, getDocFromServer } = await fs();
-  try {
-    const snapshot = await getDocFromServer(doc(db, ...logPath(logId)));
-    return snapshot.exists();
-  } catch (error) {
-    // Sin red o sin permiso de lectura: se propaga para que la interfaz avise.
-    throw error;
-  }
+  // Sin red o sin permiso de lectura el error se propaga: quien reintenta debe
+  // saberlo antes de reenviar (así no se duplica ni se sobrescribe nada).
+  const snapshot = await getDocFromServer(doc(db, ...logPath(logId)));
+  return snapshot.exists();
 }
 
 /**

@@ -1,23 +1,31 @@
 /**
- * Build con el modo correcto (`prod` o `emu`) y verificación del resultado.
+ * Build con el modo correcto (`prod`, `emu` o `debug`) y verificación del
+ * resultado.
  *
- * - `prod` → `dist/` con las variables de producción. Se borra antes: nunca
+ * - `prod`  → `dist/` con las variables de producción. Se borra antes: nunca
  *   se reutiliza un `dist` anterior (evita publicar restos de un build emu).
- * - `emu`  → `dist-emu/` con `VITE_USE_EMULATORS=true` y proyecto `demo-hepa`.
+ * - `emu`   → `dist-emu/` con `VITE_USE_EMULATORS=true` y proyecto `demo-hepa`.
+ * - `debug` → `dist-debug/` con **sourcemaps** y sin minificar, para leer una
+ *   traza de producción (`index-XXXX.js:127:6406`) en el código fuente real.
+ *   Es SOLO local: no toca `dist/`, no lleva la configuración del emulador y
+ *   `guard-deploy` rechaza cualquier `dist/` con archivos `.map` o marcado como
+ *   debug. Este modo no se despliega nunca.
  *
  * Al terminar comprueba en los archivos generados que **no haya señales del
  * modo equivocado** y aborta si las hay.
  *
- * Uso: node scripts/build.mjs prod|emu
+ * Uso: node scripts/build.mjs prod|emu|debug
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const mode = process.argv[2] === 'emu' ? 'emu' : 'prod';
+const MODES = ['prod', 'emu', 'debug'];
+const mode = MODES.includes(process.argv[2]) ? process.argv[2] : 'prod';
 const isEmu = mode === 'emu';
+const isDebug = mode === 'debug';
 const root = process.cwd();
-const outDir = isEmu ? 'dist-emu' : 'dist';
+const outDir = isDebug ? 'dist-debug' : isEmu ? 'dist-emu' : 'dist';
 const PROD_PROJECT = 'asistenciabecarioshepa';
 const EMU_PROJECT = 'demo-hepa';
 
@@ -56,6 +64,8 @@ function build() {
   }
 
   // El modo se fuerza SIEMPRE, aunque el archivo de entorno diga otra cosa.
+  // La build de depuración es una build de PRODUCCIÓN más los sourcemaps: así
+  // la traza minificada que reporta el navegador se puede leer en el fuente.
   process.env.VITE_USE_EMULATORS = isEmu ? 'true' : 'false';
   if (!isEmu) loadDotEnv('.env.local');
   const env = { ...process.env };
@@ -76,9 +86,16 @@ function build() {
   // La versión viaja al bundle y al aviso de actualización (A-043).
   env.VITE_APP_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + ' (' + mode + ')';
   console.log(`[build] modo ${mode} → ${outDir}/`);
+  const viteArgs = ['vite', 'build', '--outDir', outDir, '--emptyOutDir'];
+  if (isDebug) {
+    // Sin minificar y con sourcemaps: la traza de `index-XXX.js` se traduce a
+    // `js/main.js:línea`. Nunca sale de la máquina de desarrollo.
+    viteArgs.push('--mode', 'debug', '--sourcemap');
+    console.log('[build] depuración local: sin minificar y con sourcemaps (NO desplegar)');
+  }
   const result = spawnSync(
     process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    ['vite', 'build', '--outDir', outDir, '--emptyOutDir'],
+    viteArgs,
     { stdio: 'inherit', shell: true, env },
   );
   if (result.status !== 0) process.exit(result.status ?? 1);
@@ -131,6 +148,15 @@ function verify() {
     process.exit(1);
   }
   console.log(`[build] verificado: ${files.length} chunks coherentes con el modo ${mode}`);
+  if (isDebug) {
+    // Comprobación explícita de que la depuración local tiene sus mapas.
+    const maps = fs.readdirSync(assetsDir).filter((file) => file.endsWith('.map'));
+    if (maps.length === 0) {
+      console.error('\n⛔ El build de depuración no generó sourcemaps (.map).\n');
+      process.exit(1);
+    }
+    console.log(`[build] depuración: ${maps.length} sourcemaps en ${outDir}/assets (no desplegable)`);
+  }
 }
 
 build();

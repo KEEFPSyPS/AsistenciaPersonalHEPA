@@ -149,20 +149,42 @@ export function indexDeletionWarnings(declared = []) {
   ];
 }
 
-/** Señales que NUNCA deben aparecer en el build de producción. */
+/** Señales del modo emulador que NUNCA deben aparecer en producción. */
 const EMU_SIGNALS = [
   { label: `projectId "${EMU_PROJECT}"`, test: (text) => text.includes(EMU_PROJECT) },
   { label: 'host de Auth 127.0.0.1:9099', test: (text) => text.includes('127.0.0.1:9099') },
   { label: 'host de Firestore 127.0.0.1:8080', test: (text) => text.includes('127.0.0.1:8080') },
 ];
 
-/** Revisa dist/assets buscando señales del modo emulador. */
-function checkBuildArtifact() {
+/**
+ * Señales que NUNCA deben aparecer en el build de producción.
+ *
+ * Las de depuración impiden publicar una build con sourcemaps (`.map`): esos
+ * mapas contienen el CÓDIGO FUENTE completo de la app y no pueden salir del
+ * equipo de desarrollo.
+ */
+const DEBUG_SIGNALS = [
+  { label: 'un sourcemap (.map): fuente de depuración', test: (text) => /sourceMappingURL=.*\.map/.test(text) },
+  { label: 'la versión de depuración ("(debug)")', test: (text) => text.includes('(debug)') },
+];
+
+/** Revisa dist/assets buscando señales del modo emulador o de depuración. */
+export function checkBuildArtifact({ dir = root } = {}) {
   const problems = [];
-  const assetsDir = path.join(root, 'dist', 'assets');
+  const distDir = path.join(dir, 'dist');
+  const assetsDir = path.join(distDir, 'assets');
   if (!fs.existsSync(assetsDir)) {
     problems.push('No existe dist/assets: ejecuta "npm run build".');
     return problems;
+  }
+
+  // 1) Ni un solo sourcemap en el artefacto que se va a publicar.
+  const maps = countFiles(distDir, (name) => name.endsWith('.map'));
+  if (maps > 0) {
+    problems.push(
+      `dist/ contiene ${maps} archivo(s) .map (build de depuración): `
+      + 'los sourcemaps exponen el código fuente. Ejecuta "npm run build" y vuelve a intentarlo.',
+    );
   }
 
   const files = fs.readdirSync(assetsDir).filter((file) => file.endsWith('.js'));
@@ -171,15 +193,44 @@ function checkBuildArtifact() {
   let foundProdProject = false;
   for (const file of files) {
     const text = fs.readFileSync(path.join(assetsDir, file), 'utf8');
-    for (const signal of EMU_SIGNALS) {
-      if (signal.test(text)) problems.push(`${file} contiene ${signal.label} (resto de un build de emulador).`);
+    for (const signal of [...EMU_SIGNALS, ...DEBUG_SIGNALS]) {
+      if (signal.test(text)) problems.push(`${file} contiene ${signal.label}.`);
     }
     if (text.includes(PROD_PROJECT)) foundProdProject = true;
   }
   if (!foundProdProject) {
     problems.push(`El build no menciona "${PROD_PROJECT}": ¿se construyó con las variables de producción?`);
   }
+
+  // 2) Un index.html que pide mapas también es un build de depuración.
+  const indexHtml = path.join(distDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    const html = fs.readFileSync(indexHtml, 'utf8');
+    DEBUG_SIGNALS.forEach((signal) => {
+      if (signal.test(html)) problems.push(`index.html contiene ${signal.label}.`);
+    });
+  }
+
   return problems;
+}
+
+/**
+ * Cuenta archivos de una carpeta (recursivo) que cumplen un filtro.
+ * @param {string} dir carpeta
+ * @param {(name: string) => boolean} filter
+ * @returns {number}
+ */
+function countFiles(dir, filter) {
+  let total = 0;
+  const visit = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (filter(entry.name)) total += 1;
+    }
+  };
+  visit(dir);
+  return total;
 }
 
 /**

@@ -58,6 +58,9 @@ export async function startStaticServer(root = 'dist-emu', port = 0) {
     const body = fs.readFileSync(filePath);
     response.writeHead(200, {
       'Content-Type': MIME[path.extname(filePath)] ?? 'application/octet-stream',
+      // Sin caché: cada prueba de navegador debe ejecutar el build ACTUAL
+      // (con caché, el navegador podía seguir sirviendo el bundle anterior).
+      'Cache-Control': 'no-store',
       ...SECURITY_HEADERS,
     });
     response.end(body);
