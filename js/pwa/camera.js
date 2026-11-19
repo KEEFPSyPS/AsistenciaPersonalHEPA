@@ -18,7 +18,41 @@ export const CAMERA_ERRORS = Object.freeze({
   insecure: 'La cámara solo funciona con conexión segura (HTTPS). Usa "Teclear mi código".',
   unsupported: 'Este navegador no permite usar la cámara. Usa "Teclear mi código".',
   unknown: 'No se pudo abrir la cámara. Usa "Teclear mi código".',
+  /**
+   * 1.0.1. Casos que antes caían en `unknown` (el texto genérico que se vio en
+   * el teléfono). Cada uno dice qué hacer y ofrece «Reintentar».
+   */
+  overconstrained: 'La cámara elegida no admite la configuración que se le pidió (resolución o cara). Pulsa "Reintentar" o elige otra cámara.',
+  notReadable: 'El sistema cerró o liberó la cámara (otra app, la pantalla se apagó o cambió la app de primer plano). Pulsa "Reintentar".',
+  aborted: 'La cámara tardó demasiado en responder. Pulsa "Reintentar".',
+  security: 'Chrome bloqueó la cámara por seguridad del sitio. Comprueba la barra de direcciones y pulsa "Reintentar".',
+  timeout: 'La cámara no respondió a tiempo. Pulsa "Reintentar".',
 });
+
+/**
+ * Título corto para la pantalla de escaneo (el mensaje largo va debajo).
+ * @param {string} nombre `error.name`
+ */
+export function cameraErrorTitle(nombre = '') {
+  switch (nombre) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Falta el permiso de cámara';
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'La cámara no está disponible';
+    case 'NotFoundError':
+      return 'No se encontró ninguna cámara';
+    case 'OverconstrainedError':
+    case 'ConstraintNotSatisfiedError':
+      return 'La cámara no admite esta configuración';
+    case 'AbortError':
+    case 'TimeoutError':
+      return 'La cámara no respondió';
+    default:
+      return 'No se pudo abrir la cámara';
+  }
+}
 
 /**
  * Palabras que indican cámara INTEGRADA en el equipo.
@@ -153,16 +187,28 @@ export function chooseCamera(devices, platform, savedDeviceId = '') {
 export function cameraErrorMessage(error) {
   switch (error?.name ?? '') {
     case 'NotAllowedError':
-    case 'SecurityError':
+    case 'PermissionDeniedError':
       return CAMERA_ERRORS.denied;
+    case 'SecurityError':
+      return CAMERA_ERRORS.security;
     case 'NotReadableError':
     case 'TrackStartError':
-      return CAMERA_ERRORS.busy;
+      return CAMERA_ERRORS.notReadable;
     case 'NotFoundError':
-    case 'OverconstrainedError':
+    case 'DevicesNotFoundError':
+    case 'NoCameraFound':
       return CAMERA_ERRORS.notFound;
+    case 'OverconstrainedError':
+    case 'ConstraintNotSatisfiedError':
+      return CAMERA_ERRORS.overconstrained;
+    case 'AbortError':
+      return CAMERA_ERRORS.aborted;
+    case 'TimeoutError':
+      return CAMERA_ERRORS.timeout;
     default:
-      return window.isSecureContext === false ? CAMERA_ERRORS.insecure : CAMERA_ERRORS.unknown;
+      if (window.isSecureContext === false) return CAMERA_ERRORS.insecure;
+      if (!navigator.mediaDevices?.getUserMedia) return CAMERA_ERRORS.unsupported;
+      return CAMERA_ERRORS.unknown;
   }
 }
 
