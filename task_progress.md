@@ -499,6 +499,62 @@ Resultados: 48 combinaciones sin desbordamiento, 0 solapes del aviso,
 
 ---
 
+## 17–18/11/2026 — Correcciones locales NO publicadas + preparación de la repubicación
+
+La versión publicada (`https://asistenciabecarioshepa.web.app`, bundle
+`index-CeYT4_Rc.js`) **no** incluye las correcciones de esta rama: se preparan
+para una repubicación **solo de Hosting** con `guard-deploy`. **No se tocó**
+`firestore.rules`, `integrity.manifest.json`, `firebase.json` (CSP y
+Permissions-Policy), `firestore.indexes.json` ni `.firebaserc`.
+
+### Lo hecho (verificado)
+
+- **`subscribeLeaves`**: causa corregida en `js/main.js:236`
+  (`repo.subscribeLeaves`); definición en `js/repository.js:234`.
+- **ESLint**: `eslint.config.mjs` (plana, con `no-undef`, `no-unused-vars`,
+  `no-unsanitized` y `security`), `npm run lint` en verde (0 avisos) y
+  encadenado en `pretest`, `prebuild:prod` y `predeploy:*`.
+- **Cierres de modales**: `js/ui/modals.js` inutiliza SOLO los hermanos del
+  modal y delega el cierre en `document`.
+- **Sincronización**: `syncNow()` (`js/offline/sync.js:157`) sin
+  `disableNetwork`/`enableNetwork`/`terminate`.
+- **Prueba «clic en todo»**: `tools/test-clic-en-todo.mjs`, dentro de
+  `test:e2e`. **Hoy en rojo**: 124/128 (fallos por los límites de tiempo de la
+  propia prueba, no por errores de la app).
+
+### Nuevos módulos de esta fase (probados)
+
+- `js/utils/diagnosticoEntorno.js` (14 pruebas) — permiso, cámaras, Web Locks,
+  Chrome, «Detalles técnicos» sin datos personales.
+- `js/utils/cspReportes.js` (7 pruebas) — violaciones de CSP: directiva +
+  origen, sin rutas.
+- `js/utils/version.js` (8 pruebas) — versión visible `1.0.1 · a1b2c3d ·
+  2026-11-18` y comparación con la publicada.
+- `tools/verificar-cabeceras.mjs` + `tests/cabeceras-produccion.test.js`
+  (4 pruebas) — compara la CSP **real** servida con `firebase.json` byte a
+  byte. Ejecutado contra producción: CSP y Permissions-Policy **idénticas**;
+  solo HSTS difiere (`31556926 … preload` frente a `31536000`).
+- `tools/test-camara-movil.mjs` — Chromium Android emulado con cámara falsa;
+  línea base sobre el build actual: **2/10** (documentado en
+  `docs/CAMARA-MOVIL.md`).
+
+### Documentos
+
+- `docs/CAMARA-MOVIL.md` — causas descartadas/posibles con su evidencia y cómo
+  diagnosticar en un teléfono real (USB + `chrome://inspect` y «Detalles
+  técnicos» sin cable).
+- `docs/REPUBLICACION.md` — versión visible, propagación de la PWA
+  (`registerType: "prompt"`), aviso de versión antigua cada 24 h,
+  procedimiento con el guard, lista de humo y anulación con motivo de los
+  registros con hora errónea.
+
+### Pendiente (fase 2)
+
+Ver `docs/REPUBLICACION.md` §6: pintar la versión, UI de cámara, dejar
+`test:smoke` en verde, `playwright` en `devDependencies` y commits por tema.
+
+---
+
 ## Fases siguientes
 
 - [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva
