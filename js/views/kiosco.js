@@ -19,7 +19,7 @@
  * El kiosco NO descarga la lista de personas: la validación se hace con una
  * lectura de un solo documento (`getPersonByCode`).
  */
-import { ACTION_ORDER, ACTIONS, MANUAL_ENTRY, MESSAGES, ORIGINS } from '../config.js';
+import { ACTION_ORDER, ACTIONS, MANUAL_ENTRY, MESSAGES, ORIGINS, VERSION_LABEL } from '../config.js';
 import { RESULT, lockoutRemainingSeconds, registrarAsistencia, validarCodigo } from '../asistencia.js';
 import { byId, escapeHtml, setHidden, setText } from '../utils/dom.js';
 import { getPersonShortName, normalizeCode } from '../utils/id.js';
@@ -31,13 +31,17 @@ import { isOnline } from '../firebase.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
 import {
   CLOCK_RECHECK_MS,
-  checkClock,
+  clockBlockedMessage,
   evaluateClockOffset,
+  formatOffset as formatClockOffset,
   lastClockCheck,
 } from '../offline/timeSync.js';
+import { ensureClockReady, measureNow } from '../offline/clockGuard.js';
 import {
+  CAMERA_ERRORS,
   cameraConstraintChain,
   cameraErrorMessage,
+  cameraErrorTitle,
   chooseCamera,
   clearSavedCameraId,
   detectPlatform,
@@ -45,7 +49,10 @@ import {
   listCameras,
   saveCameraId,
 } from '../pwa/camera.js';
+import { hideCameraError, renderCameraError, copiarTexto, textoDiagnostico } from '../ui/diagnosticoPantalla.js';
+import { createCspViolations } from '../utils/cspReportes.js';
 import { hasUpdate, applyUpdate, setUpdateGuard, pendingUpdateVersion } from '../pwa/register-sw.js';
+import { revisarVersion } from '../pwa/versionWatch.js';
 
 /** Estado interno de la vista. */
 const view = {
@@ -58,8 +65,15 @@ const view = {
   scanner: null,
   /** `true` cuando el usuario alternó a la cámara trasera en este dispositivo. */
   backCamera: false,
-  timers: { feedback: null, idle: null, lockout: null },
+  timers: { feedback: null, idle: null, lockout: null, pista: null },
 };
+
+/**
+ * Registro de violaciones de CSP (1.0.1). Es GLOBAL al módulo: lo llena el
+ * evento `securitypolicyviolation` de la CSP real y lo lee «Detalles técnicos».
+ * Solo guarda directiva + ORIGEN de la URI (nunca rutas ni datos).
+ */
+export const cspViolations = createCspViolations();
 
 /* ------------------------------- Render base ------------------------------- */
 
@@ -155,10 +169,12 @@ function clearTimers() {
   clearTimeout(view.timers.idle);
   clearTimeout(view.timers.clock);
   clearInterval(view.timers.lockout);
+  clearInterval(view.timers.pista);
   view.timers.feedback = null;
   view.timers.idle = null;
   view.timers.clock = null;
   view.timers.lockout = null;
+  view.timers.pista = null;
 }
 
 /**
@@ -170,7 +186,7 @@ function clearTimers() {
  * se muestra el aviso en pantalla (nunca un mensaje con datos).
  */
 export async function refreshClockStatus() {
-  const result = await checkClock();
+  const result = await measureNow();
   renderClockWarning(result);
   return result;
 }
@@ -191,15 +207,18 @@ export async function refreshClockStatus() {
 export function renderClockWarning(check = lastClockCheck(), { configured = true } = {}) {
   const banner = byId('clock-warning');
   const blocked = Boolean(check?.blocked);
+  const unverified = !blocked && check?.state === 'unverified';
   if (banner) {
     setHidden(banner, !blocked);
-    const text = banner.querySelector('span');
-    if (text) {
-      const medido = Number.isFinite(check?.offsetMs);
-      setText(text, medido
-        ? `${MESSAGES.clockOutOfSync} (desfase de ${formatOffset(check.offsetMs)}).`
-        : MESSAGES.clockUnverified);
-    }
+    // Mensaje GRANDE y accionable: desfase concreto y pasos para Android/Windows.
+    if (blocked) setText('clock-warning-detail', clockBlockedMessage(check?.offsetMs));
+    banner.classList.toggle('version-banner--blocking', blocked);
+  }
+  // Aviso discreto aparte: la hora no se pudo confirmar (el registro se permite).
+  const hint = byId('clock-hint');
+  if (hint) {
+    setHidden(hint, !unverified);
+    if (unverified) setText('clock-hint-text', MESSAGES.clockUnverifiedHint);
   }
   const grid = byId('action-grid');
   grid?.classList.toggle('is-blocked', blocked);
@@ -214,7 +233,7 @@ export function renderClockWarning(check = lastClockCheck(), { configured = true
 
 /** Desfase legible: «+3 min», «−1 h 00 min». */
 export function formatOffset(offsetMs) {
-  return describeDrift(offsetMs) || '—';
+  return describeDrift(offsetMs) || formatClockOffset(offsetMs) || '—';
 }
 
 /** ¿El reloj permite registrar en este momento? */
@@ -278,6 +297,41 @@ export async function resumeFromBackground() {
 
 /* -------------------------------- Escáner QR -------------------------------- */
 
+/**
+ * Vigila la pista de vídeo de html5-qrcode (1.0.1, caso e).
+ *
+ * En Android, al apagar la pantalla o cambiar de app, el sistema puede
+ * terminar la pista. Antes la app se quedaba en la pantalla de escaneo sin
+ * imagen y sin explicación. Ahora:
+ *  - `track.onended` muestra el aviso con «Reintentar»;
+ *  - al volver a primer plano, si la pista ya no está «live», se reabre sola.
+ */
+function vigilarPistaCamara() {
+  clearInterval(view.timers.pista);
+  const revisar = (alTerminar) => {
+    const video = byId('qr-reader')?.querySelector('video');
+    const pista = video?.srcObject?.getVideoTracks?.()[0];
+    if (!pista) return false;
+    if (alTerminar) {
+      pista.addEventListener('ended', () => {
+        if (view.face !== 'scan') return;
+        void renderCameraError({
+          titulo: cameraErrorTitle('NotReadableError'),
+          mensaje: CAMERA_ERRORS.notReadable,
+          errorName: 'track.ended',
+        }, cspViolations);
+      }, { once: true });
+    }
+    return true;
+  };
+  // Se engancha cuando html5-qrcode ya ha creado el vídeo.
+  let intentos = 0;
+  view.timers.pista = setInterval(() => {
+    intentos += 1;
+    if (revisar(true) || intentos > 20) clearInterval(view.timers.pista);
+  }, 500);
+}
+
 /** Detiene la cámara si está activa. */
 export async function stopScanner({ keepFace = false } = {}) {
   const scanner = view.scanner;
@@ -306,6 +360,7 @@ export async function stopScanner({ keepFace = false } = {}) {
 /** Activa la cámara para el check seleccionado. */
 async function startScanner() {
   showFace('scan');
+  hideCameraError();
   try {
     const { Html5Qrcode } = await import('html5-qrcode');
 
@@ -352,11 +407,26 @@ async function startScanner() {
     }
 
     await refreshCameraList();
+    // 1.0.1 (caso e): si Android corta la pista (pantalla apagada, cambio de
+    // app), se avisa y se permite reintentar en cuanto se abre la cámara.
+    vigilarPistaCamara();
   } catch (error) {
-    await stopScanner();
+    await stopScanner({ keepFace: true });
+    // 1.0.1: el error se explica EN PANTALLA (título, mensaje accionable,
+    // «Reintentar», «Teclear mi código» y «Detalles técnicos»). El toast queda
+    // como aviso breve, no como única explicación.
+    const nombre = String(error?.name ?? '') || 'Error';
+    try {
+      await renderCameraError({
+        titulo: cameraErrorTitle(nombre),
+        mensaje: cameraErrorMessage(error),
+        errorName: nombre,
+      }, cspViolations);
+    } catch (errorInterfaz) {
+      // Si el aviso no se puede pintar, al menos se dice por el toast.
+      showToast(`No se pudo mostrar el detalle de la cámara (${errorInterfaz?.message ?? 'error'}).`, 'error');
+    }
     showToast(cameraErrorMessage(error), 'warning');
-    // El registro manual sigue disponible: no se bloquea el kiosco.
-    await openKeypad();
   }
 }
 
@@ -596,12 +666,14 @@ function messageForOutcome(outcome) {
 /** Registra el check confirmado por la persona. */
 async function confirmCheck() {
   if (!view.person || !view.action) return;
-  // A-016: segunda barrera, por si el aviso llegó mientras la persona
+  // 1.0.1: segunda barrera, por si la hora cambió mientras la persona
   // confirmaba. Nunca se registra con un reloj desfasado.
-  if (clockAllowsCheck() === false) {
+  const reloj = await ensureClockReady({ force: true });
+  renderClockWarning(reloj);
+  if (reloj.blocked || clockAllowsCheck() === false) {
     playTone([320, 220], 0.16);
     vibrate([80, 40, 80]);
-    renderFeedback({ tone: 'error', title: MESSAGES.clockOutOfSync, subtitle: '', action: null });
+    renderFeedback({ tone: 'error', title: MESSAGES.clockBlockedTitle, subtitle: clockBlockedMessage(reloj.offsetMs), action: null });
     return;
   }
   const outcome = await registrarAsistencia({
@@ -610,6 +682,20 @@ async function confirmCheck() {
     origin: view.origin ?? ORIGINS.MANUAL,
     person: view.person,
   });
+
+  // La única ruta de escritura también rechaza el registro si el reloj cambió
+  // entre la comprobación y la escritura.
+  if (outcome.code === RESULT.CLOCK_BLOCKED) {
+    playTone([320, 220], 0.16);
+    vibrate([80, 40, 80]);
+    renderFeedback({
+      tone: 'error',
+      title: MESSAGES.clockBlockedTitle,
+      subtitle: clockBlockedMessage(outcome.clock?.offsetMs),
+      action: null,
+    });
+    return;
+  }
 
   if (outcome.ok) {
     playTone([880, 1320], 0.12);
@@ -687,9 +773,13 @@ function vibrate(pattern) {
 /** Selecciona un check y abre el escáner. */
 async function selectAction(actionId) {
   if (!ACTIONS[actionId]) return;
-  // A-016: con el reloj desfasado no se permite registrar.
-  if (clockAllowsCheck() === false) {
-    showToast(MESSAGES.clockOutOfSync, 'warning');
+  // 1.0.1: la hora se comprueba contra el servidor ANTES de abrir la cámara.
+  // Con desfase > 2 min se muestra el mensaje grande y no se sigue.
+  const reloj = await ensureClockReady();
+  renderClockWarning(reloj);
+  if (reloj.blocked || clockAllowsCheck() === false) {
+    playTone([320, 220], 0.16);
+    vibrate([80, 40, 80]);
     return;
   }
   if (view.action === actionId) {
@@ -736,6 +826,17 @@ export function initKiosco(handlers = {}) {
       case 'stop-scanner':
         await resetKiosco({ keepAction: true });
         break;
+      // 1.0.1: reintentar la cámara sin perder el check seleccionado.
+      case 'camera-retry':
+        hideCameraError();
+        await startScanner();
+        break;
+      // 1.0.1: copia «Detalles técnicos» del aviso de cámara (sin datos).
+      case 'copiar-detalles': {
+        const copiado = await copiarTexto(await textoDiagnostico(cspViolations));
+        showToast(copiado ? 'Detalles técnicos copiados.' : 'No se pudo copiar. Mantén pulsado el texto y cópialo a mano.', copiado ? 'success' : 'warning');
+        break;
+      }
       case 'open-keypad':
         await openKeypad();
         break;
@@ -853,8 +954,18 @@ export function initKiosco(handlers = {}) {
   root.addEventListener('pointerdown', () => scheduleIdleReset());
   scheduleIdleReset();
 
-  // A-016: comprobación de reloj al arrancar y periódica (5 min).
+  // A-016: comprobación de reloj al arrancar y periódica (15 min).
   void refreshClockStatus().then(() => scheduleClockCheck());
+
+  // 1.0.1: versión visible y discreta en el pie del kiosco.
+  setText('kiosk-version', VERSION_LABEL);
+  // 1.0.1: una vez al día se comprueba si hay una versión más nueva publicada.
+  // El aviso es persistente y el botón «Actualizar» nunca recarga en un registro.
+  void revisarVersion({
+    onAvisar: (version) => showUpdateBanner(true, version),
+  });
+  // 1.0.1: registro de violaciones de la CSP REAL (directiva + origen).
+  cspViolations.inicio();
 
   // A-017: al volver del segundo plano se limpia el kiosco y se reanuda la
   // sincronización de lo que se haya registrado con la pantalla apagada.
@@ -862,12 +973,26 @@ export function initKiosco(handlers = {}) {
     if (document.visibilityState === 'visible') {
       scheduleIdleReset();
       void refreshClockStatus();
+      // 1.0.1 (caso e): si la persona seguía en el escáner y Android cortó la
+      // pista de vídeo, se reabre sola. Si estaba registrando en otra cara, no
+      // se toca nada.
+      if (view.face === 'scan') void reabrirCamaraTrasSegundoPlano();
     } else {
       // En segundo plano no hay que vigilar el reloj ni dejar datos en pantalla.
       clearTimeout(view.timers.clock);
       void resetKiosco();
     }
   });
+}
+
+/** Reabre la cámara si la pista se cayó mientras la app estaba en segundo plano. */
+async function reabrirCamaraTrasSegundoPlano() {
+  const video = byId('qr-reader')?.querySelector('video');
+  const pista = video?.srcObject?.getVideoTracks?.()[0];
+  if (pista && pista.readyState === 'live') return;
+  hideCameraError();
+  await stopScanner({ keepFace: true });
+  await startScanner();
 }
 
 /** Envía el código tecleado a validación. */
@@ -922,10 +1047,10 @@ export function canApplyUpdate() {
 }
 
 /** Muestra u oculta el aviso de nueva versión (con la versión, si se conoce). */
-export function showUpdateBanner(visible) {
+export function showUpdateBanner(visible, versionConocida = '') {
   setHidden('version-banner', !visible);
   const label = byId('version-banner-text');
-  const version = pendingUpdateVersion();
+  const version = versionConocida || pendingUpdateVersion();
   if (label) {
     setText(label, version
       ? `Hay una nueva versión disponible (${version}).`
@@ -935,6 +1060,8 @@ export function showUpdateBanner(visible) {
 
 /** Aplica la actualización pendiente respetando el estado del kiosco. */
 async function handleUpdate() {
+  // `applyUpdate()` sin `force` respeta `canApplyUpdate()`: si hay un registro
+  // en curso NO se aplica ni se recarga; se reintenta al terminar.
   const applied = await applyUpdate();
   if (!applied) {
     showToast('Hay un registro en curso. La actualización se aplicará al terminar.', 'info');

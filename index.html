@@ -58,9 +58,15 @@
         <button type="button" class="btn btn--primary btn--sm" data-action="new-version">Actualizar</button>
       </div>
 
-      <!-- A-016: el reloj de la tablet no coincide con el servidor -->
+      <!-- A-016: el reloj del dispositivo no coincide con el servidor -->
       <div class="version-banner version-banner--warning" id="clock-warning" role="alert" hidden>
-        <span>Revisa la fecha y hora de la tablet y vuelve a intentarlo.</span>
+        <span id="clock-warning-title">La hora de este dispositivo no es correcta</span>
+        <p id="clock-warning-detail" data-clock-detail class="clock-block__detail"></p>
+      </div>
+
+      <!-- 1.0.1: la hora no se pudo confirmar (el registro se permite y se marca) -->
+      <div class="version-banner version-banner--info" id="clock-hint" role="status" aria-live="polite" hidden>
+        <span id="clock-hint-text"></span>
       </div>
 
       <!-- A-005: esta app ya está abierta en otra pestaña del mismo dispositivo -->
@@ -82,6 +88,21 @@
       <div id="kiosk-scan" class="kiosk-face" hidden>
         <div class="scanner">
           <div class="scanner__frame"><div id="qr-reader" class="scanner__reader"></div></div>
+        </div>
+
+        <!-- 1.0.1: error de cámara explicado (sustituye al toast genérico) -->
+        <div id="camera-error" class="camera-error" role="alert" hidden>
+          <p id="camera-error-title" class="camera-error__title">No se pudo abrir la cámara</p>
+          <p id="camera-error-message" class="camera-error__message"></p>
+          <div class="camera-error__actions">
+            <button type="button" class="btn btn--primary" data-action="camera-retry">Reintentar</button>
+            <button type="button" class="btn btn--ghost" data-action="open-keypad">Teclear mi código</button>
+          </div>
+          <details class="camera-error__details" id="camera-details">
+            <summary data-action="detalles-tecnicos">Detalles técnicos</summary>
+            <pre id="camera-details-text" class="camera-error__pre" data-detalles-tecnicos></pre>
+            <button type="button" class="btn btn--ghost btn--sm" data-action="copiar-detalles">Copiar</button>
+          </details>
         </div>
         <div class="camera-picker-row">
           <label class="camera-picker" id="camera-picker" hidden>
@@ -163,6 +184,8 @@
             Pantalla completa
           </button>
           <button type="button" class="link-button" data-action="go-login">Administración</button>
+          <!-- 1.0.1: versión que corre en ESTE dispositivo (discreta, sin datos personales). -->
+          <span class="app-version" id="kiosk-version" data-app-version>—</span>
         </nav>
       </div>
     </section>
@@ -453,9 +476,22 @@
         <section class="card queue-card" id="timezone-diagnostics" aria-labelledby="timezone-diagnostics-title">
           <div class="list-card__head">
             <h3 class="list-card__title" id="timezone-diagnostics-title">Zona horaria y relojes</h3>
-            <button type="button" class="btn btn--ghost btn--sm" data-action="refresh-diagnostics">Actualizar</button>
+            <div class="panel__actions">
+              <button type="button" class="btn btn--ghost btn--sm" data-action="probar-camara">Probar cámara</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-action="refresh-diagnostics">Actualizar</button>
+            </div>
           </div>
           <div class="queue-card__body">
+            <!-- 1.0.1: la versión que corre ESTE dispositivo (sin datos personales). -->
+            <p class="field__help" id="diag-version">Versión: —</p>
+            <!-- Resultado de «Probar cámara»: abre la cámara solo para comprobar. -->
+            <p class="diag-camera" id="camera-test-result" data-camera-test-result aria-live="polite" hidden></p>
+            <!-- Detalles técnicos copiables (sin datos personales). -->
+            <details class="diag-technical" id="diag-technical">
+              <summary>Detalles técnicos</summary>
+              <pre id="diag-technical-text" class="camera-error__pre" data-detalles-tecnicos></pre>
+              <button type="button" class="btn btn--ghost btn--sm" data-action="copiar-detalles">Copiar</button>
+            </details>
             <dl class="diag-rows" id="diag-rows">
               <div class="diag-row">
                 <dt>Zona horaria de la app</dt>

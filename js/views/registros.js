@@ -16,6 +16,7 @@ import { emptyStateMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
 import { icon } from '../ui/icons.js';
 import { audit } from '../utils/audit.js';
+import { ensureClockReady } from '../offline/clockGuard.js';
 
 /** Código de la persona a partir de su id de documento. */
 function personCode(personId) {
@@ -132,6 +133,12 @@ async function saveRecord() {
   const personId = byId('record-person')?.value ?? '';
   if (!personId) {
     showToast('Selecciona una persona.', 'error');
+    return;
+  }
+  // 1.0.1: con la hora del dispositivo desfasada no se escribe nada.
+  const reloj = await ensureClockReady();
+  if (reloj.blocked) {
+    showToast(reloj.message, 'error');
     return;
   }
 

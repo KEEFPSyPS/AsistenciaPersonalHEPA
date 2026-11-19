@@ -17,6 +17,7 @@ import { emptyStateMarkup, personCardMarkup } from '../ui/render.js';
 import { confirmAction } from '../ui/confirm.js';
 import { audit, changedFieldNames } from '../utils/audit.js';
 import { pendingCount } from '../offline/ledger.js';
+import { ensureClockReady } from '../offline/clockGuard.js';
 
 /** Pinta la rejilla de personas. */
 export function renderPeople() {
@@ -197,6 +198,12 @@ function validatePersonForm() {
 
 /** Guarda (alta o edición) la persona del formulario. */
 async function savePerson() {
+  // 1.0.1: con la hora del dispositivo desfasada no se escribe nada.
+  const reloj = await ensureClockReady();
+  if (reloj.blocked) {
+    showToast(reloj.message, 'error');
+    return;
+  }
   const data = validatePersonForm();
   if (!data) return;
   const submit = byId('person-submit');

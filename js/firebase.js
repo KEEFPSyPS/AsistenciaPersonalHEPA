@@ -231,6 +231,32 @@ export async function terminateKioskFirebase() {
 
 /* ------------------------------ Conectividad ------------------------------ */
 
+/**
+ * Sesión de Authentication que debe usarse para medir la hora del servidor.
+ *
+ * `getIdTokenResult(true)` devuelve el `issuedAtTime` del SERVIDOR de Google.
+ * Se prefiere la sesión del panel (admin) si existe; si no, la del kiosco (la
+ * tablet está configurada con su cuenta). Ambas son de Firebase Auth y la
+ * medición NO escribe nada ni necesita permisos de Firestore.
+ *
+ * @returns {Promise<object|null>} instancia de `Auth` o `null` si no hay sesión
+ */
+export async function getAuthForClock() {
+  try {
+    if (adminServices) {
+      const { auth } = await adminServices;
+      if (auth?.currentUser) return auth;
+    }
+    if (kioskServices) {
+      const { auth } = await kioskServices;
+      if (auth?.currentUser) return auth;
+    }
+  } catch {
+    // Instancia no disponible: se devuelve `null` y el medidor usa el respaldo.
+  }
+  return null;
+}
+
 /** Estado de conexión actual según el navegador. */
 export function isOnline() {
   return typeof navigator === 'undefined' ? true : navigator.onLine !== false;

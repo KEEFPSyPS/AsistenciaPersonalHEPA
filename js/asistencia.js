@@ -41,6 +41,7 @@ import {
   markSynced,
   readLedger,
 } from './offline/ledger.js';
+import { clockStatus } from './offline/timeSync.js';
 
 /** Estados posibles de una operación de registro. */
 export const RESULT = Object.freeze({
@@ -59,6 +60,8 @@ export const RESULT = Object.freeze({
   SAVE_FAILED: 'save-failed',
   /** A-027: el servidor respondió sin cuota; queda guardado y pendiente. */
   SERVER_BUSY: 'server-busy',
+  /** 1.0.1: la hora del dispositivo no es fiable; NO se escribió nada. */
+  CLOCK_BLOCKED: 'clock-blocked',
 });
 
 /** Espera máxima (ms) a la confirmación del servidor con conexión (A-027). */
@@ -75,6 +78,12 @@ const defaultDeps = {
   /** Se usa en el reintento manual de un rechazado (A-012). */
   logExistsOnServer,
   retryLog,
+  /**
+   * Estado del reloj ANTES de escribir (1.0.1). Devuelve
+   * `{state, blocked, offsetMs, message}`. Si está bloqueado no se escribe ni
+   * se encola nada.
+   */
+  clockStatus: () => clockStatus(),
 };
 
 let deps = { ...defaultDeps };
@@ -282,6 +291,14 @@ export async function reintentarRechazado(logId, overrides = {}) {
 export async function registrarAsistencia({ code = '', action, origin = ORIGINS.QR, person = null }) {
   if (!ACTIONS[action]) return result(RESULT.INVALID_ACTION, false);
 
+  // 1.0.1: con la hora del dispositivo desfasada más de 2 minutos NO se escribe
+  // ni se encola nada. Es la primera comprobación: ni siquiera se valida el
+  // código (no hay efecto alguno en el servidor ni en la cola local).
+  const reloj = deps.clockStatus();
+  if (reloj?.blocked) {
+    return result(RESULT.CLOCK_BLOCKED, false, { clock: reloj });
+  }
+
   const remaining = lockoutRemainingSeconds();
   if (remaining > 0) return result(RESULT.LOCKED, false, { seconds: remaining });
 
@@ -293,6 +310,13 @@ export async function registrarAsistencia({ code = '', action, origin = ORIGINS.
 
   if (isDuplicate(target.id, action, now)) {
     return result(RESULT.DUPLICATE, false, { person: target });
+  }
+
+  // Segunda barrera: entre la validación y la escritura pudo cambiar el reloj
+  // (o llegar una medición nueva). Se vuelve a mirar antes de crear nada.
+  const relojFinal = deps.clockStatus();
+  if (relojFinal?.blocked) {
+    return result(RESULT.CLOCK_BLOCKED, false, { person: target, clock: relojFinal });
   }
 
   const logId = createUuid();
@@ -325,6 +349,9 @@ export async function registrarAsistencia({ code = '', action, origin = ORIGINS.
     clientTs,
     deviceId: log.deviceId,
     state: SEND_STATE.PENDING,
+    // 1.0.1: señal SOLO local (cola y diagnóstico). `log` no la lleva, así que
+    // el documento de Firestore sigue teniendo exactamente los mismos campos.
+    clockUnverified: relojFinal?.state === 'unverified',
   });
   rememberCheck(target.id, action, now);
   clearAttempts();

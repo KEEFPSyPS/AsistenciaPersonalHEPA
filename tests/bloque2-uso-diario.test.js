@@ -86,11 +86,19 @@ describe('A-016 · reloj del dispositivo', () => {
     expect(evaluateClockOffset(-CLOCK_TOLERANCE_MS).blocked).toBe(false);
     const late = evaluateClockOffset(CLOCK_TOLERANCE_MS + 1);
     expect(late.blocked).toBe(true);
-    expect(late.message).toBe('Revisa la fecha y hora de la tablet');
+    // 1.0.1: el mensaje es el accionable (desfase + pasos Android/Windows).
+    expect(late.message).toContain('Actívalas en automático en Ajustes');
+    expect(late.message).toContain('Android');
+    expect(late.message).toContain('Windows');
   });
 
-  it('sin dato previo no bloquea (el servidor decidirá)', () => {
-    expect(evaluateClockOffset(null)).toEqual({ blocked: false, offsetMs: null, message: '' });
+  it('sin dato previo no bloquea pero queda «sin verificar»', () => {
+    expect(evaluateClockOffset(null)).toEqual({
+      state: 'unverified',
+      blocked: false,
+      offsetMs: null,
+      message: '',
+    });
     expect(evaluateClockOffset(Number.NaN).blocked).toBe(false);
   });
 

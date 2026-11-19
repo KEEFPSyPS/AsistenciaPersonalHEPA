@@ -23,8 +23,8 @@ import { STORAGE_KEYS } from '../config.js';
 /** Diferencia permitida entre el reloj de la tablet y el del servidor. */
 export const CLOCK_TOLERANCE_MS = 2 * 60 * 1000;
 
-/** Cada cuánto se vuelve a comprobar con red (5 minutos). */
-export const CLOCK_RECHECK_MS = 5 * 60 * 1000;
+/** Cada cuánto se vuelve a medir (15 minutos como máximo, `CLOCK_RECHECK_MS`). */
+export const CLOCK_RECHECK_MS = 15 * 60 * 1000;
 
 /** Último resultado conocido: `null` mientras no haya datos. */
 let last = null;
@@ -69,16 +69,8 @@ export function parseServerDate(header) {
  * @returns {{blocked: boolean, offsetMs: number|null, message: string}}
  */
 export function evaluateClockOffset(offsetMs, toleranceMs = CLOCK_TOLERANCE_MS) {
-  if (offsetMs === null || offsetMs === undefined || !Number.isFinite(offsetMs)) {
-    // Sin dato (nunca hubo red) no se bloquea: el servidor decidirá.
-    return { blocked: false, offsetMs: null, message: '' };
-  }
-  const blocked = Math.abs(offsetMs) > toleranceMs;
-  return {
-    blocked,
-    offsetMs,
-    message: blocked ? 'Revisa la fecha y hora de la tablet' : '',
-  };
+  const verdict = evaluateClock(offsetMs, { toleranceMs });
+  return verdict;
 }
 
 /** Lee el último desfase guardado en el dispositivo. */
@@ -122,41 +114,266 @@ export function __setLastClockCheck(value) {
  * @param {{fetchImpl?: Function, url?: string, now?: () => number}} [options]
  * @returns {Promise<{blocked: boolean, offsetMs: number|null, source: 'server'|'saved'|'none', message: string, checkedAt?: number}>}
  */
+/** Estados del reloj. */
+export const CLOCK_STATE = Object.freeze({
+  /** Hora confiable: se puede registrar. */
+  OK: 'ok',
+  /** Desfase mayor de 2 minutos: NO se registra ni se encola nada. */
+  BLOCKED: 'blocked',
+  /** No se pudo medir: se permite y el registro se marca solo en este equipo. */
+  UNVERIFIED: 'unverified',
+});
+
+/**
+ * Texto legible del desfase: "2 h 00 min", "3 min 20 s", "45 s".
+ * @param {number} ms
+ * @returns {string}
+ */
+export function formatOffset(ms) {
+  const total = Math.round(Math.abs(Number(ms) || 0) / 1000);
+  const horas = Math.floor(total / 3600);
+  const minutos = Math.floor((total % 3600) / 60);
+  const segundos = total % 60;
+  if (horas > 0) return `${horas} h ${String(minutos).padStart(2, '0')} min`;
+  if (minutos > 0) return `${minutos} min${segundos ? ` ${segundos} s` : ''}`;
+  return `${segundos} s`;
+}
+
+/**
+ * Mensaje grande y accionable cuando el registro esta bloqueado.
+ * No lleva datos de personas: solo el desfase y los pasos del sistema.
+ * @param {number} offsetMs desfase (positivo = adelantado)
+ * @returns {string}
+ */
+export function clockBlockedMessage(offsetMs) {
+  const adelantado = Number(offsetMs) > 0;
+  return `La fecha u hora de este dispositivo est\u00e1 ${formatOffset(offsetMs)} `
+    + `${adelantado ? 'adelantada' : 'atrasada'}. `
+    + 'Act\u00edvalas en autom\u00e1tico en Ajustes y vuelve a intentar.\n\n'
+    + 'En Android: Ajustes \u2192 Sistema \u2192 Fecha y hora \u2192 "Usar la hora proporcionada por la red" '
+    + '(o "Fecha y hora autom\u00e1ticas").\n'
+    + 'En Windows: Configuraci\u00f3n (Ajustes) \u2192 Hora e idioma \u2192 Fecha y hora \u2192 '
+    + '"Establecer la hora autom\u00e1ticamente".';
+}
+
+/**
+ * Decide el estado del reloj a partir de una medicion.
+ * @param {number|null} offsetMs
+ * @param {{toleranceMs?: number}} [options]
+ * @returns {{state: string, blocked: boolean, offsetMs: number|null, message: string}}
+ */
+export function evaluateClock(offsetMs, { toleranceMs = CLOCK_TOLERANCE_MS } = {}) {
+  if (offsetMs === null || offsetMs === undefined || !Number.isFinite(offsetMs)) {
+    return { state: CLOCK_STATE.UNVERIFIED, blocked: false, offsetMs: null, message: '' };
+  }
+  if (Math.abs(offsetMs) > toleranceMs) {
+    return { state: CLOCK_STATE.BLOCKED, blocked: true, offsetMs, message: clockBlockedMessage(offsetMs) };
+  }
+  return { state: CLOCK_STATE.OK, blocked: false, offsetMs, message: '' };
+}
+
+/**
+ * Desfase usando una ANCLA MONOTONA: si el usuario cambia el reloj con la app
+ * abierta, `mono()` no salta y el cambio se detecta.
+ * @param {number} serverTimeMs instante del servidor (ms)
+ * @param {{nowValue: number, monoValue: number}} anchor punto de medida
+ * @param {{now: () => number, mono: () => number}} clock relojes actuales
+ * @returns {{offsetMs: number, driftSinceAnchorMs: number}}
+ */
+export function offsetWithAnchor(serverTimeMs, anchor, clock) {
+  const nowNow = clock.now();
+  const monoNow = clock.mono();
+  const since = Math.max(0, monoNow - anchor.monoValue);
+  const projected = anchor.nowValue + since;
+  return { offsetMs: Math.round(projected - serverTimeMs), driftSinceAnchorMs: Math.round(nowNow - projected) };
+}
+
+/**
+ * Interpreta el `issuedAtTime` de `getIdTokenResult` (RFC 3339).
+ * @param {string} issuedAtTime
+ * @returns {number|null}
+ */
+export function parseIssuedAt(issuedAtTime) {
+  const value = String(issuedAtTime || '').trim();
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Estado del reloj AHORA, sin volver a medir: es lo que consulta cualquier
+ * camino que vaya a registrar (kiosco o panel).
+ * @returns {{state: string, blocked: boolean, offsetMs: number|null, message: string}}
+ */
+export function clockStatus() {
+  if (!last) return evaluateClock(null);
+  if (last.state === CLOCK_STATE.BLOCKED) return evaluateClock(last.offsetMs);
+  if (last.state === CLOCK_STATE.UNVERIFIED || last.source === 'none') return evaluateClock(null);
+  return evaluateClock(last.offsetMs);
+}
+
+/**
+ * Medidor con TODO inyectable (pruebas y produccion):
+ * `tokenProvider` (de donde sale el `iat` del servidor) y `dateHeaderProvider`
+ * (respaldo). Ninguno de los dos se llama si no hay red.
+ *
+ * @param {object} [options]
+ * @returns {{check: Function, status: Function, trustNow: Function, set: Function}}
+ */
+export function createClock({
+  tokenProvider = null,
+  dateHeaderProvider = null,
+  now = () => Date.now(),
+  mono = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+  isOnline = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
+  offline = null,
+  save = (offsetMs, checkedAt, source, anchor) => saveOffset(offsetMs, checkedAt, source, anchor),
+  load = () => readSavedOffset(),
+} = {}) {
+  const estaEnLinea = () => (offline ? !offline() : isOnline());
+  let current = last;
+
+  const measure = async () => {
+    if (typeof tokenProvider === 'function') {
+      const startNow = now();
+      try {
+        const result = await tokenProvider();
+        const endNow = now();
+        const endMono = mono();
+        const iat = typeof result === 'number'
+          ? result
+          : parseIssuedAt(result && result.issuedAtTime != null ? result.issuedAtTime : result);
+        if (iat !== null) {
+          const projected = offsetWithAnchor(iat, { nowValue: endNow, monoValue: endMono }, { now: () => endNow, mono: () => endMono });
+          return { offsetMs: projected.offsetMs, checkedAt: endNow, source: 'auth', anchor: { nowValue: endNow, monoValue: endMono }, roundTripMs: endNow - startNow };
+        }
+      } catch {
+        // Sesion no disponible: se intenta el respaldo.
+      }
+    }
+    if (typeof dateHeaderProvider === 'function') {
+      const startNow = now();
+      try {
+        const header = await dateHeaderProvider();
+        const endNow = now();
+        const endMono = mono();
+        const server = parseServerDate(header);
+        if (server !== null) {
+          return { offsetMs: computeClockOffset(server, startNow, endNow), checkedAt: endNow, source: 'server', anchor: { nowValue: endNow, monoValue: endMono }, roundTripMs: endNow - startNow };
+        }
+      } catch {
+        // Sin red o bloqueado por la CSP: se usa el ultimo desfase conocido.
+      }
+    }
+    return null;
+  };
+
+  return {
+    async check() {
+      const measured = estaEnLinea() ? await measure() : null;
+      if (measured) {
+        const verdict = evaluateClock(measured.offsetMs);
+        current = { ...verdict, source: measured.source, checkedAt: measured.checkedAt, anchor: measured.anchor };
+        try {
+          save(measured.offsetMs, measured.checkedAt, measured.source, measured.anchor);
+        } catch {
+          // Sin almacenamiento: solo en memoria.
+        }
+        last = current;
+        return current;
+      }
+      const saved = load();
+      if (saved) {
+        const verdict = evaluateClock(saved.offsetMs);
+        current = {
+          ...verdict,
+          state: verdict.state === CLOCK_STATE.BLOCKED ? CLOCK_STATE.BLOCKED : CLOCK_STATE.UNVERIFIED,
+          blocked: verdict.state === CLOCK_STATE.BLOCKED,
+          source: 'saved',
+          checkedAt: saved.checkedAt || 0,
+          anchor: saved.anchor || null,
+        };
+        last = current;
+        return current;
+      }
+      current = { ...evaluateClock(null), source: 'none', checkedAt: 0, anchor: null };
+      last = current;
+      return current;
+    },
+
+    status() {
+      return current || last;
+    },
+
+    trustNow() {
+      const estado = current || last;
+      if (!estado || estado.source === 'none') return evaluateClock(null);
+      if (!estado.anchor || !Number.isFinite(estado.offsetMs)) return evaluateClock(estado.offsetMs);
+      const { driftSinceAnchorMs } = offsetWithAnchor(estado.checkedAt - estado.offsetMs, estado.anchor, { now, mono });
+      if (Math.abs(driftSinceAnchorMs) > CLOCK_TOLERANCE_MS) return evaluateClock(null);
+      return evaluateClock(estado.offsetMs);
+    },
+
+    set(estado) {
+      current = estado;
+      last = estado;
+    },
+  };
+}
+
 export async function checkClock({ fetchImpl, url, now = () => Date.now() } = {}) {
   const fetchFn = fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
   const target = url ?? (typeof location !== 'undefined' ? location.href : '');
-  const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const medidor = createClock({
+    now,
+    dateHeaderProvider: fetchFn && target
+      ? async () => {
+        const response = await fetchFn(target, {
+          method: 'HEAD',
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'follow',
+        });
+        return response?.headers?.get?.('Date') ?? '';
+      }
+      : null,
+  });
+  // Sin token (no hay sesion) => `unverified` si no hay red; el llamador decide.
+  const estado = await medidor.check();
+  last = estado;
+  return estado;
+}
 
-  if (fetchFn && target && online) {
-    const started = now();
-    try {
+/**
+ * Medidor de PRODUCCION: token de Firebase Auth (si hay sesion) y, si no, la
+ * cabecera `Date` del propio sitio. Se usa desde `clockGuard.js`.
+ *
+ * @param {{getAuth?: () => (object|Promise<object|null>|null), fetchImpl?: Function, url?: string, now?: () => number}} [options]
+ */
+export function createProductionClock({ getAuth, fetchImpl, url, now = () => Date.now() } = {}) {
+  const fetchFn = fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
+  const target = url ?? (typeof location !== 'undefined' ? location.href : '');
+  const tokenProvider = async () => {
+    // La app de Firebase se inicializa en diferido: se espera un poco a que
+    // exista la sesión antes de darla por inexistente (máx. ~2 s).
+    let auth = getAuth ? await getAuth() : null;
+    for (let intento = 0; !auth && intento < 8; intento += 1) {
+      await new Promise((resolver) => setTimeout(resolver, 250));
+      auth = getAuth ? await getAuth() : null;
+    }
+    if (!auth?.currentUser?.getIdTokenResult) throw new Error('sin-sesion');
+    return auth.currentUser.getIdTokenResult(true);
+  };
+  const dateHeaderProvider = fetchFn && target
+    ? async () => {
       const response = await fetchFn(target, {
         method: 'HEAD',
         cache: 'no-store',
         credentials: 'omit',
         redirect: 'follow',
       });
-      const finished = now();
-      const serverTime = parseServerDate(response?.headers?.get?.('Date'));
-      if (serverTime !== null) {
-        const offsetMs = computeClockOffset(serverTime, started, finished);
-        const verdict = evaluateClockOffset(offsetMs);
-        const checkedAt = finished;
-        saveOffset(offsetMs, checkedAt, 'server');
-        last = { ...verdict, source: 'server', checkedAt };
-        return last;
-      }
-    } catch {
-      // Sin red o petición bloqueada: se cae al último desfase conocido.
+      return response?.headers?.get?.('Date') ?? '';
     }
-  }
-
-  const saved = readSavedOffset();
-  if (saved) {
-    const verdict = evaluateClockOffset(saved.offsetMs);
-    last = { ...verdict, source: 'saved', checkedAt: saved.checkedAt };
-    return last;
-  }
-  last = { blocked: false, offsetMs: null, source: 'none', message: '' };
-  return last;
+    : null;
+  return createClock({ tokenProvider, dateHeaderProvider, now });
 }
