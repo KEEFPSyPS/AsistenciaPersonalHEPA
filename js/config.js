@@ -10,12 +10,30 @@ export const APP_NAME = 'Refaccionarias HEPA';
 export const APP_TITLE = 'Sistema de Control de Asistencia HEPA';
 export const APP_SHORT_NAME = 'HEPA Asistencia';
 
+import { versionVisible } from './utils/version.js';
+
 /**
  * Versión de la aplicación, inyectada en el build (`scripts/build.mjs` toma
  * `package.json`). Se muestra en el aviso de actualización (A-043) y en la
  * pantalla de diagnóstico (A-044).
  */
 export const APP_VERSION = import.meta.env?.VITE_APP_VERSION ?? 'desarrollo';
+
+/** Commit corto del build (lo inyecta `scripts/build.mjs`). */
+export const APP_COMMIT = import.meta.env?.VITE_APP_COMMIT ?? '';
+
+/** Fecha del build en ISO 8601 (la inyecta `scripts/build.mjs`). */
+export const APP_BUILD_DATE = import.meta.env?.VITE_APP_BUILD_DATE ?? '';
+
+/**
+ * Texto de la versión visible: `1.0.1 · a1b2c3d · 2026-11-18`.
+ * Sin datos personales: sirve para saber qué versión corre cada dispositivo.
+ */
+export const VERSION_LABEL = versionVisible({
+  version: APP_VERSION,
+  commit: APP_COMMIT,
+  builtAt: APP_BUILD_DATE,
+});
 
 /**
  * Proyecto de Firebase de PRODUCCIÓN.
@@ -187,6 +205,10 @@ export const STORAGE_KEYS = Object.freeze({
   clockOffset: 'hepa.clockOffset',
   /** Marca de la última carga del índice (caducidad de 30 días). */
   kioskIndexLoadedAt: 'hepa.kioskIndexLoadedAt',
+  /** 1.0.1: última comprobación de la versión publicada (aviso cada 24 h). */
+  lastVersionCheck: 'hepa.lastVersionCheck',
+  /** 1.0.1: versión publicada vista por última vez (solo comparación local). */
+  publishedVersion: 'hepa.publishedVersion',
 });
 
 /**
@@ -264,6 +286,12 @@ export const MESSAGES = Object.freeze({
   configError: 'Configuración incorrecta',
   /** A-016: el reloj de la tablet no coincide con el del servidor. */
   clockOutOfSync: 'Revisa la fecha y hora de la tablet y vuelve a intentarlo.',
+  /** Título grande cuando el desfase supera 2 minutos (el detalle lo arma `timeSync.js`). */
+  clockBlockedTitle: 'La hora de este dispositivo no es correcta',
+  /** Marca local de un registro hecho con la hora sin verificar. */
+  clockUnverifiedTag: 'Hora sin verificar',
+  /** Aviso discreto mientras la hora no está confirmada por el servidor. */
+  clockUnverifiedHint: 'La hora de este dispositivo no se ha podido confirmar con el servidor. El registro se guardará igualmente y quedará marcado como «hora sin verificar».',
   /**
    * A-016 sin dato: la comparación automática con Hosting solo funciona desde
    * el sitio publicado; en localhost no hay cabecera `Date` que comparar.

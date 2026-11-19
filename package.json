@@ -1,7 +1,7 @@
 {
   "name": "asistencia-hepa",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Sistema de Control de Asistencia HEPA",
   "scripts": {
@@ -20,6 +20,8 @@
     "test:watch": "vitest",
     "test:tz": "cross-env TZ=UTC vitest run tests/zona-horaria.test.js && cross-env TZ=America/Los_Angeles vitest run tests/zona-horaria.test.js && cross-env TZ=America/Mexico_City vitest run tests/zona-horaria.test.js",
     "test:a11y": "node tools/test-asistencia-a11y.mjs",
+    "test:reloj": "firebase emulators:exec --only auth,firestore --project demo-hepa \"node scripts/seed-emulator-users.mjs && node scripts/seed-emulator.mjs && node scripts/build.mjs emu && node tools/test-reloj-bloqueo.mjs --servir --no-csp\"",
+    "test:camara": "firebase emulators:exec --only auth,firestore --project demo-hepa \"node scripts/seed-emulator-users.mjs && node scripts/seed-emulator.mjs && node scripts/build.mjs emu && node tools/test-camara-movil.mjs --servir --no-csp\"",
     "test:historial": "node tools/test-historial-ui.mjs",
     "lh:historial": "node tools/lighthouse-historial.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-hepa \"vitest run --config vitest.rules.config.js\"",

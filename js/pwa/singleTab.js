@@ -18,6 +18,9 @@
 /** Nombre del candado (uno por dispositivo). */
 export const LOCK_NAME = 'hepa-kiosco';
 
+/** Clave del canal de actualización (Fase 6: propagación de la versión publicada). */
+export const VERSION_CHANNEL = 'hepa-version';
+
 /** ¿El navegador soporta Web Locks? */
 export function supportsWebLocks(nav = globalThis.navigator) {
   return Boolean(nav?.locks?.request);

@@ -29,6 +29,19 @@ const outDir = isDebug ? 'dist-debug' : isEmu ? 'dist-emu' : 'dist';
 const PROD_PROJECT = 'asistenciabecarioshepa';
 const EMU_PROJECT = 'demo-hepa';
 
+/**
+ * Datos de la versión visible (`1.0.1 · a1b2c3d · 2026-11-18`).
+ * El commit sale de `GITHUB_SHA` (lo inyecta Firebase Hosting en las GitHub
+ * Actions) y, si no existe, del repositorio local. Nada de esto son datos
+ * personales.
+ */
+const packageVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+const commit = String(
+  process.env.GITHUB_SHA
+  || String(spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', shell: false }).stdout ?? '').trim(),
+).replace(/[^0-9a-fA-F]/g, '').slice(0, 7).toLowerCase();
+const buildDate = new Date().toISOString();
+
 /** Marcas que NUNCA deben aparecer en un build de producción. */
 const EMU_MARKERS = [
   { label: 'VITE_USE_EMULATORS=true', test: (text) => text.includes('"true"===') || text.includes('USE_EMULATORS') && text.includes('demo-hepa') },
@@ -84,7 +97,10 @@ function build() {
   }
 
   // La versión viaja al bundle y al aviso de actualización (A-043).
-  env.VITE_APP_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + ' (' + mode + ')';
+  env.VITE_APP_VERSION = packageVersion + ' (' + mode + ')';
+  env.VITE_APP_COMMIT = commit;
+  env.VITE_APP_BUILD_DATE = buildDate;
+  console.log(`[build] versión visible: ${packageVersion} · ${commit || 'sin-commit'} · ${buildDate.slice(0, 10)}`);
   console.log(`[build] modo ${mode} → ${outDir}/`);
   const viteArgs = ['vite', 'build', '--outDir', outDir, '--emptyOutDir'];
   if (isDebug) {
@@ -99,6 +115,14 @@ function build() {
     { stdio: 'inherit', shell: true, env },
   );
   if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+/** Escribe `version.json` en el artefacto (solo producción). */
+function writeVersionFile({ packageVersion, commit, buildDate }) {
+  if (isEmu || isDebug) return;
+  const target = path.join(root, outDir, 'version.json');
+  fs.writeFileSync(target, `${JSON.stringify({ version: packageVersion, commit, builtAt: buildDate }, null, 1)}\n`, 'utf8');
+  console.log(`[build] ${outDir}/version.json escrito (lo lee la app para avisar de versión antigua)`);
 }
 
 /** Revisa los JS generados buscando señales del modo equivocado. */
@@ -161,3 +185,4 @@ function verify() {
 
 build();
 verify();
+writeVersionFile({ packageVersion, commit, buildDate });
