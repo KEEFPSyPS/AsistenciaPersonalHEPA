@@ -412,6 +412,59 @@ export function stopStream(stream) {
   }
 }
 
+/** Espera corta (sin `setTimeout` de más) para que el sistema libere el hardware. */
+export const CAMERA_RELEASE_DELAY_MS = 150;
+
+/**
+ * Pausa breve tras cerrar una cámara antes de reabrirla.
+ *
+ * En Android (Camera2 HAL) cerrar y reabrir en el mismo instante devuelve
+ * `NotReadableError`. `stop()` de `html5-qrcode` para la pista y elimina el
+ * `<video>`, pero el HAL tarda unos milisegundos en darla por libre.
+ *
+ * @param {number} [ms]
+ * @returns {Promise<void>}
+ */
+export function waitForCameraRelease(ms = CAMERA_RELEASE_DELAY_MS) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Detiene TODAS las pistas de vídeo de un elemento (por ejemplo `#qr-reader`).
+ *
+ * Se usa al cerrar el escáner y entre intentos de la cascada: cuando
+ * `html5-qrcode` falla DESPUÉS de abrir el stream (por ejemplo al aplicar
+ * `aspectRatio`) no cierra su `MediaStream`, y el vídeo sigue asignado al
+ * elemento. Sin este barrido, la cámara física queda bloqueada para el
+ * siguiente intento hasta recargar la página.
+ *
+ * @param {ParentNode|null|undefined} contenedor
+ * @returns {number} número de pistas detenidas
+ */
+export function stopVideoTracksIn(contenedor) {
+  if (!contenedor?.querySelectorAll) return 0;
+  let detenidas = 0;
+  contenedor.querySelectorAll('video').forEach((video) => {
+    const stream = video.srcObject;
+    if (stream?.getTracks) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Pista ya terminada.
+        }
+        detenidas += 1;
+      });
+    }
+    try {
+      video.srcObject = null;
+    } catch {
+      // Elemento ya separado del documento.
+    }
+  });
+  return detenidas;
+}
+
 /**
  * Detecta el tipo de plataforma de forma aproximada.
  * Se basa en la cadena del navegador y el tamaño de pantalla: es suficiente
@@ -436,21 +489,33 @@ export function detectPlatform(hints = {}) {
 }
 
 /**
- * Configuraciones de cámara EN CASCADA.
- * El llamador las prueba en orden y se queda con la primera que funcione:
- *   1. `deviceId` exacto (solo si hay preferencia guardada)
- *   2. `facingMode` (frontal en móvil, trasera si el usuario la alternó)
- *   3. `video: true` (lo que decida el navegador)
+ * Configuraciones de cámara EN CASCADA para `html5-qrcode`.
+ *
+ * IMPORTANTE — contrato de la librería: `Html5Qrcode.start()` acepta como
+ * `cameraIdOrConfig` UN `deviceId` o UN `facingMode`
+ * (`createVideoConstraints()`), y rechaza con texto todo lo demás. Por eso la
+ * cadena NUNCA incluye `{ video: true }`: esa forma se rechazaría de forma
+ * síncrona y taparía el error real de `getUserMedia`. Tampoco repite
+ * `facingMode` dos veces.
+ *
+ * Orden:
+ *   1. `facingMode` preferido (`environment` si el usuario pulsó «Voltear»,
+ *      `user` en caso contrario). Va PRIMERO porque es lo único que puede
+ *      pedir el permiso en un único `getUserMedia`: con etiquetas aún
+ *      bloqueadas, un `deviceId` exacto abre la cámara equivocada.
+ *   2. El otro `facingMode` (frontal ↔ trasera) como respaldo.
+ *   3. `deviceId` exacto elegido (preferencia guardada o cámara integrada).
  *
  * @param {{deviceId?: string, facingMode?: string}} preferences
- * @returns {Array<object>}
+ * @returns {Array<{facingMode?: string, deviceId?: {exact: string}}>}
  */
 export function cameraConstraintChain(preferences = {}) {
-  const chain = [];
+  const preferred = preferences.facingMode === 'environment' ? 'environment' : 'user';
+  const alternative = preferred === 'environment' ? 'user' : 'environment';
+  const chain = [{ facingMode: preferred }, { facingMode: alternative }];
+  // El `deviceId` va al final: solo tiene sentido cuando ya se conocen
+  // etiquetas reales (permiso concedido) y las dos caras fallaron.
   if (preferences.deviceId) chain.push({ deviceId: { exact: preferences.deviceId } });
-  if (preferences.facingMode) chain.push({ facingMode: preferences.facingMode });
-  chain.push({ facingMode: preferences.facingMode || 'user' });
-  chain.push({ video: true });
   return chain;
 }
 

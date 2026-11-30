@@ -9,8 +9,9 @@
  * texto (`"Error getting userMedia, error = NotAllowedError: ..."`), donde
  * `error.name` llega `undefined` y todo acababa en el mensaje genérico.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  CAMERA_RELEASE_DELAY_MS,
   cameraConstraintChain,
   cameraErrorMessage,
   cameraErrorTitle,
@@ -18,6 +19,8 @@ import {
   detectPlatform,
   isFatalCameraError,
   parseCameraError,
+  stopVideoTracksIn,
+  waitForCameraRelease,
 } from '../js/pwa/camera.js';
 
 /** PC típica con integrada + capturadora USB + cámara virtual (OBS). */
@@ -157,22 +160,98 @@ describe('detectPlatform', () => {
 });
 
 describe('cameraConstraintChain', () => {
-  it('con preferencia empieza por deviceId exacto y termina en video: true', () => {
+  it('con preferencia empieza por la cara pedida y termina en deviceId exacto', () => {
     const chain = cameraConstraintChain({ deviceId: 'abc', facingMode: 'user' });
-    expect(chain[0]).toEqual({ deviceId: { exact: 'abc' } });
-    expect(chain[chain.length - 1]).toEqual({ video: true });
+    expect(chain[0]).toEqual({ facingMode: 'user' });
+    expect(chain[chain.length - 1]).toEqual({ deviceId: { exact: 'abc' } });
   });
 
   it('sin preferencia empieza por facingMode', () => {
     const chain = cameraConstraintChain({ facingMode: 'environment' });
     expect(chain[0]).toEqual({ facingMode: 'environment' });
-    expect(chain).toContainEqual({ video: true });
   });
 
   it('sin preferencias usa la frontal por defecto', () => {
     const chain = cameraConstraintChain();
     expect(chain[0]).toEqual({ facingMode: 'user' });
-    expect(chain).toContainEqual({ video: true });
+  });
+
+  it('NUNCA incluye { video: true }: html5-qrcode lo rechaza de forma síncrona', () => {
+    // `createVideoConstraints()` solo admite `deviceId` o `facingMode`.
+    [cameraConstraintChain(), cameraConstraintChain({ facingMode: 'environment' }),
+      cameraConstraintChain({ deviceId: 'x', facingMode: 'user' })].forEach((chain) => {
+      expect(chain).not.toContainEqual({ video: true });
+    });
+  });
+
+  it('cada eslabón tiene UNA sola clave, válida para html5-qrcode', () => {
+    const chain = cameraConstraintChain({ deviceId: 'abc', facingMode: 'environment' });
+    chain.forEach((step) => {
+      const keys = Object.keys(step);
+      expect(keys).toHaveLength(1);
+      expect(['facingMode', 'deviceId']).toContain(keys[0]);
+    });
+  });
+
+  it('no repite la misma cara dos veces', () => {
+    ['user', 'environment'].forEach((facingMode) => {
+      const chain = cameraConstraintChain({ facingMode });
+      const caras = chain.filter((step) => step.facingMode).map((step) => step.facingMode);
+      expect(new Set(caras).size).toBe(caras.length);
+    });
+  });
+
+  it('«Voltear» (environment) empieza por la trasera y la respalda con la frontal', () => {
+    const chain = cameraConstraintChain({ facingMode: 'environment' });
+    expect(chain[0]).toEqual({ facingMode: 'environment' });
+    expect(chain[1]).toEqual({ facingMode: 'user' });
+  });
+});
+
+describe('stopVideoTracksIn / waitForCameraRelease', () => {
+  /** Contenedor falso con un `<video>` que tiene un stream asignado. */
+  function contenedorConVideos(cantidad) {
+    const detenciones = [];
+    const videos = Array.from({ length: cantidad }, () => {
+      const pista = { kind: 'video', stop: () => detenciones.push('video') };
+      return {
+        srcObject: { getTracks: () => [pista] },
+      };
+    });
+    return {
+      detenciones,
+      videos,
+      contenedor: { querySelectorAll: (selector) => (selector === 'video' ? videos : []) },
+    };
+  }
+
+  it('detiene el stream huérfano que html5-qrcode no cerró y suelta srcObject', () => {
+    const { contenedor, videos, detenciones } = contenedorConVideos(1);
+    expect(stopVideoTracksIn(contenedor)).toBe(1);
+    expect(detenciones).toEqual(['video']);
+    expect(videos[0].srcObject).toBeNull();
+  });
+
+  it('no lanza si no hay contenedor o no hay vídeos', () => {
+    expect(stopVideoTracksIn(null)).toBe(0);
+    expect(stopVideoTracksIn(undefined)).toBe(0);
+    expect(stopVideoTracksIn({ querySelectorAll: () => [] })).toBe(0);
+  });
+
+  it('la pausa de liberación es corta pero no instantánea', async () => {
+    const inicio = Date.now();
+    await waitForCameraRelease(5);
+    expect(Date.now() - inicio).toBeGreaterThanOrEqual(4);
+    expect(CAMERA_RELEASE_DELAY_MS).toBeGreaterThan(0);
+    expect(CAMERA_RELEASE_DELAY_MS).toBeLessThan(1000);
+  });
+
+  it('resuelve tras el retraso pedido aunque la pista ya esté cerrada', async () => {
+    const cerrar = vi.fn();
+    const { contenedor } = contenedorConVideos(1);
+    stopVideoTracksIn(contenedor);
+    await expect(waitForCameraRelease(1)).resolves.toBeUndefined();
+    expect(cerrar).not.toHaveBeenCalled();
   });
 });
 

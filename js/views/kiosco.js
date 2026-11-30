@@ -51,6 +51,8 @@ import {
   listCameras,
   parseCameraError,
   saveCameraId,
+  stopVideoTracksIn,
+  waitForCameraRelease,
 } from '../pwa/camera.js';
 import { hideCameraError, renderCameraError, copiarTexto, textoDiagnostico } from '../ui/diagnosticoPantalla.js';
 import { createCspViolations } from '../utils/cspReportes.js';
@@ -347,8 +349,21 @@ function vigilarPistaCamara() {
   }, 500);
 }
 
-/** Detiene la cámara si está activa. */
-export async function stopScanner({ keepFace = false } = {}) {
+/**
+ * Detiene la cámara si está activa.
+ *
+ * `html5-qrcode` solo cierra su `MediaStream` si `stop()` llega a ejecutarse;
+ * cuando `start()` falla DESPUÉS de abrir la cámara (por ejemplo al aplicar
+ * `aspectRatio`) el stream queda vivo y el vídeo sigue enganchado al
+ * contenedor. Por eso, además de `stop()`/`clear()`, se detienen todas las
+ * pistas que sigan en `#qr-reader` y se espera a que el sistema libere el
+ * hardware: Android (Camera2 HAL) devuelve `NotReadableError` si se reabre en
+ * el mismo instante.
+ *
+ * @param {{keepFace?: boolean, liberar?: boolean}} [options] `liberar: false`
+ *   omite la pausa final (movimiento interno, no visible para el usuario).
+ */
+export async function stopScanner({ keepFace = false, liberar = true } = {}) {
   const scanner = view.scanner;
   view.scanner = null;
   if (scanner) {
@@ -361,14 +376,8 @@ export async function stopScanner({ keepFace = false } = {}) {
   }
   // Se detienen también las pistas que hayan quedado abiertas en el contenedor:
   // cambiar de cámara sin liberar la anterior deja el dispositivo ocupado.
-  const reader = typeof document !== 'undefined' ? document.getElementById('qr-reader') : null;
-  if (reader) {
-    reader.querySelectorAll('video').forEach((video) => {
-      const stream = video.srcObject;
-      if (stream?.getTracks) stream.getTracks().forEach((track) => track.stop());
-      video.srcObject = null;
-    });
-  }
+  stopVideoTracksIn(typeof document !== 'undefined' ? document.getElementById('qr-reader') : null);
+  if (liberar) await waitForCameraRelease();
   if (!keepFace) showFace('actions');
 }
 
@@ -394,13 +403,18 @@ async function startScanner() {
     const facingMode = view.backCamera ? 'environment' : 'user';
     const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode });
 
-    const config = { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 };
+    // `aspectRatio: 1` NO se usa: `html5-qrcode` lo aplica con
+    // `track.applyConstraints()` DESPUÉS de abrir el stream, muchos teléfonos
+    // Android rechazan el 1:1 y la librería deja el `MediaStream` sin cerrar
+    // (cámara bloqueada para el siguiente intento). El recorte cuadrado
+    // visual ya lo resuelve CSS (`.scanner__frame` + `object-fit: cover`).
+    const config = { fps: 10, qrbox: { width: 250, height: 250 } };
     const onDecoded = (decodedText) => {
       void handleScan(decodedText);
     };
 
     // 3) Probar los constraints EN CASCADA hasta que uno funcione.
-    //    Siempre se detiene el intento anterior antes de probar el siguiente.
+    //    Siempre se detiene y se libera el intento anterior antes del siguiente.
     let started = false;
     let lastError = null;
     for (const constraint of chain) {
