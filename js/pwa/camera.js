@@ -30,8 +30,89 @@ export const CAMERA_ERRORS = Object.freeze({
 });
 
 /**
+ * Nombres estándar de error de cámara, del MÁS específico al más general.
+ *
+ * `html5-qrcode` NO rechaza con un `Error`: rechaza con un `string`
+ * (`"Error getting userMedia, error = NotAllowedError: Permission denied"` o
+ * `"Error getting userMedia, error = NotReadableError: Could not start video
+ * source"`), así que `error.name` llega `undefined`. Para traducir el fallo hay
+ * que buscar el nombre estándar DENTRO del texto.
+ */
+export const STANDARD_CAMERA_ERROR_NAMES = Object.freeze([
+  'NotAllowedError',
+  'PermissionDeniedError',
+  'SecurityError',
+  'NotReadableError',
+  'TrackStartError',
+  'NotFoundError',
+  'DevicesNotFoundError',
+  'OverconstrainedError',
+  'ConstraintNotSatisfiedError',
+  'AbortError',
+  'TimeoutError',
+]);
+
+/** Nombres que `html5-qrcode` produce con SU propio código (no los del navegador). */
+export const CAMERA_LIBRARY_ERROR_NAMES = Object.freeze({
+  /** `cameraStreamingNotSupported()`: el navegador no puede abrir vídeo. */
+  unsupported: 'CameraStreamingNotSupported',
+  /** `createVideoConstraints()` rechazó los constraints antes de abrir nada. */
+  invalidConstraints: 'InvalidVideoConstraints',
+  /** `videoConstraints should be defined` (configuración interna incompleta). */
+  missingConstraints: 'VideoConstraintsUndefined',
+});
+
+/**
+ * Normaliza el fallo de `getUserMedia`/`html5-qrcode` a `{ name, message }`.
+ *
+ * Acepta tres formas reales:
+ *   1. `Error`/`DOMException` con `name` estándar → se usa tal cual.
+ *   2. `string` de `html5-qrcode` → se extrae el nombre estándar del texto.
+ *   3. `string` propio de la librería → se devuelve un nombre legible
+ *      (`CameraStreamingNotSupported`, `InvalidVideoConstraints`…), porque el
+ *      nombre estándar sería mentira ("no hay cámara" cuando el problema es
+ *      la configuración que se le pidió).
+ *
+ * No recorta ni traduce el texto: `message` solo se usa para diagnóstico y
+ * nunca se pinta en pantalla (A-015).
+ *
+ * @param {unknown} error
+ * @returns {{name: string, message: string}}
+ */
+export function parseCameraError(error) {
+  if (error && typeof error === 'object') {
+    const name = typeof error.name === 'string' ? error.name : '';
+    // Un `DOMException`/`Error` con nombre estándar es la fuente más fiable.
+    if (name) return { name, message: String(error.message ?? '') };
+  }
+
+  const texto = typeof error === 'string'
+    ? error
+    : String(error?.message ?? error ?? '');
+  // Coincidencia COMPLETA con límite de palabra: `'DevicesNotFoundError'`
+  // contiene `'NotFoundError'`, así que `includes()` elegiría el nombre corto.
+  const encontrado = STANDARD_CAMERA_ERROR_NAMES.find((name) => new RegExp(`\\b${name}\\b`).test(texto));
+  if (encontrado) return { name: encontrado, message: texto };
+
+  if (/camera streaming not supported|mediaDevices not supported/i.test(texto)) {
+    return { name: CAMERA_LIBRARY_ERROR_NAMES.unsupported, message: texto };
+  }
+  // Los mensajes propios de `createVideoConstraints()` se comprueban ANTES del
+  // respaldo por palabras clave: contienen `facingMode`/`deviceId` como parte
+  // del texto ("Only 'facingMode' and 'deviceId' are supported..."), y aun así
+  // el fallo es de configuración, no del navegador.
+  if (/only 'facingMode' and 'deviceId'|should have exactly 1 key|cameraIdOrConfig|videoConstraints should be defined/i.test(texto)) {
+    return { name: CAMERA_LIBRARY_ERROR_NAMES.invalidConstraints, message: texto };
+  }
+  if (/invalid 'facingMode'|invalid type of 'deviceId'|should be string or object with/i.test(texto)) {
+    return { name: CAMERA_LIBRARY_ERROR_NAMES.invalidConstraints, message: texto };
+  }
+  return { name: '', message: texto };
+}
+
+/**
  * Título corto para la pantalla de escaneo (el mensaje largo va debajo).
- * @param {string} nombre `error.name`
+ * @param {string} nombre `error.name`, ya normalizado con `parseCameraError()`
  */
 export function cameraErrorTitle(nombre = '') {
   switch (nombre) {
@@ -180,15 +261,52 @@ export function chooseCamera(devices, platform, savedDeviceId = '') {
 }
 
 /**
+ * Errores en los que NINGUNA otra configuración de cámara va a ayudar:
+ * permiso/seguridad y hardware bloqueado por otra aplicación o por el sistema.
+ * Con ellos la cascada de constraints se corta al instante.
+ */
+export const FATAL_CAMERA_ERRORS = Object.freeze([
+  'NotAllowedError',
+  'PermissionDeniedError',
+  'SecurityError',
+  'NotReadableError',
+  'TrackStartError',
+]);
+
+/**
+ * ¿Debe detenerse la cascada de constraints con este fallo?
+ *
+ * `html5-qrcode` rechaza con texto: normaliza siempre con `parseCameraError()`
+ * antes de preguntar, o un permiso denegado se reintentaría tres veces con
+ * mensajes genéricos.
+ *
+ * @param {string} nombre `error.name` ya normalizado
+ * @returns {boolean}
+ */
+export function isFatalCameraError(nombre) {
+  return FATAL_CAMERA_ERRORS.includes(nombre);
+}
+
+/**
  * Traduce el error de getUserMedia a un mensaje claro.
+ *
+ * Acepta tanto un `DOMException` del navegador como el `string` que rechaza
+ * `html5-qrcode`: en ambos casos se normaliza con `parseCameraError()` para no
+ * caer siempre en el mensaje genérico de `CAMERA_ERRORS.unknown`.
+ *
  * @param {unknown} error
  * @returns {string}
  */
 export function cameraErrorMessage(error) {
-  switch (error?.name ?? '') {
+  const { name } = parseCameraError(error);
+  switch (name) {
     case 'NotAllowedError':
     case 'PermissionDeniedError':
       return CAMERA_ERRORS.denied;
+    // `html5-qrcode` deja de soportar vídeo cuando el navegador no expone
+    // `mediaDevices` o el contexto no es seguro: mismo consejo que `unsupported`.
+    case 'CameraStreamingNotSupported':
+      return CAMERA_ERRORS.unsupported;
     case 'SecurityError':
       return CAMERA_ERRORS.security;
     case 'NotReadableError':
@@ -218,14 +336,27 @@ export function isCameraSupported() {
 }
 
 /**
+ * Máscara para el listado incompleto de dispositivos.
+ *
+ * `listCameras()` pide permiso con un stream momentáneo cuando aún no hay
+ * etiquetas. Eso funciona en escritorio, pero en Android (Camera2 HAL) abrir y
+ * cerrar un stream para reabrir la cámara un instante después produce
+ * `NotReadableError`. El kiosco pasa `allowPermissionPrompt: false` para usar
+ * `facingMode` primero y refrescar las etiquetas DESPUÉS de abrir la cámara.
+ * Se mantiene como opción (no como cambio de firma) para no romper llamadas.
+ *
+ * @typedef {{requestPermission?: boolean, allowPermissionPrompt?: boolean}} ListCamerasOptions
+ */
+
+/**
  * Lista las cámaras disponibles.
  *
  * Las etiquetas solo existen DESPUÉS de conceder el permiso, así que si aún no
  * hay etiquetas se pide permiso primero y luego se vuelve a enumerar.
- * @param {{requestPermission?: boolean}} options
+ * @param {ListCamerasOptions} options
  * @returns {Promise<Array<{deviceId: string, label: string, facingMode: string}>>}
  */
-export async function listCameras({ requestPermission = true } = {}) {
+export async function listCameras({ requestPermission = true, allowPermissionPrompt = true } = {}) {
   if (!navigator.mediaDevices?.enumerateDevices) return [];
 
   /** Lee y normaliza la lista de entradas de vídeo. */
@@ -245,7 +376,7 @@ export async function listCameras({ requestPermission = true } = {}) {
   try {
     let cameras = await read();
     const withoutLabels = cameras.length > 0 && cameras.every((camera) => camera.label.startsWith('Cámara '));
-    if (requestPermission && withoutLabels) {
+    if (requestPermission && allowPermissionPrompt && withoutLabels) {
       // Pedir permiso desbloquea los nombres reales.
       await requestCameraPermission();
       cameras = await read();
@@ -306,7 +437,6 @@ export function detectPlatform(hints = {}) {
 
 /**
  * Configuraciones de cámara EN CASCADA.
- *
  * El llamador las prueba en orden y se queda con la primera que funcione:
  *   1. `deviceId` exacto (solo si hay preferencia guardada)
  *   2. `facingMode` (frontal en móvil, trasera si el usuario la alternó)

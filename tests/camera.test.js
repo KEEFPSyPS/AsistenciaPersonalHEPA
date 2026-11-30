@@ -4,9 +4,21 @@
  * `chooseCamera()` es pura: recibe la lista de dispositivos, la plataforma y la
  * preferencia guardada. No toca el navegador, así que se prueba con listas
  * simuladas de PC, teléfono y tablet.
+ *
+ * `parseCameraError()` normaliza los fallos que `html5-qrcode` rechaza como
+ * texto (`"Error getting userMedia, error = NotAllowedError: ..."`), donde
+ * `error.name` llega `undefined` y todo acababa en el mensaje genérico.
  */
 import { describe, expect, it } from 'vitest';
-import { cameraConstraintChain, chooseCamera, detectPlatform } from '../js/pwa/camera.js';
+import {
+  cameraConstraintChain,
+  cameraErrorMessage,
+  cameraErrorTitle,
+  chooseCamera,
+  detectPlatform,
+  isFatalCameraError,
+  parseCameraError,
+} from '../js/pwa/camera.js';
 
 /** PC típica con integrada + capturadora USB + cámara virtual (OBS). */
 const DESKTOP_DEVICES = [
@@ -161,6 +173,98 @@ describe('cameraConstraintChain', () => {
     const chain = cameraConstraintChain();
     expect(chain[0]).toEqual({ facingMode: 'user' });
     expect(chain).toContainEqual({ video: true });
+  });
+});
+
+describe('parseCameraError', () => {
+  it('un DOMException real conserva su nombre', () => {
+    const error = new DOMException('Permission denied', 'NotAllowedError');
+    expect(parseCameraError(error)).toMatchObject({ name: 'NotAllowedError' });
+    expect(parseCameraError(error).message).toBe('Permission denied');
+  });
+
+  it('un Error de getUserMedia conserva su nombre', () => {
+    const error = Object.assign(new Error('Could not start video source'), { name: 'NotReadableError' });
+    expect(parseCameraError(error).name).toBe('NotReadableError');
+  });
+
+  it('extrae el nombre estándar del texto de html5-qrcode', () => {
+    // Texto REAL de `Html5QrcodeStrings.errorGettingUserMedia(error)`.
+    const textos = {
+      NotAllowedError: 'Error getting userMedia, error = NotAllowedError: Permission denied',
+      NotReadableError: 'Error getting userMedia, error = NotReadableError: Could not start video source',
+      NotFoundError: 'Error getting userMedia, error = NotFoundError: Requested device not found',
+      OverconstrainedError: 'Error getting userMedia, error = OverconstrainedError: Constraint not satisfied',
+      SecurityError: 'Error getting userMedia, error = SecurityError: Permission denied by system',
+      AbortError: 'Error getting userMedia, error = AbortError: Starting video failed',
+    };
+    Object.entries(textos).forEach(([nombre, texto]) => {
+      expect(parseCameraError(texto).name).toBe(nombre);
+    });
+  });
+
+  it('reconoce los nombres heredados (TrackStart, DevicesNotFound, ConstraintNotSatisfied)', () => {
+    expect(parseCameraError('Error getting userMedia, error = TrackStartError: x').name).toBe('TrackStartError');
+    expect(parseCameraError('Error getting userMedia, error = DevicesNotFoundError: x').name).toBe('DevicesNotFoundError');
+    expect(parseCameraError('Error getting userMedia, error = ConstraintNotSatisfiedError: x').name)
+      .toBe('ConstraintNotSatisfiedError');
+    expect(parseCameraError('Error getting userMedia, error = PermissionDeniedError: x').name).toBe('PermissionDeniedError');
+  });
+
+  it('los mensajes internos de la librería no se confunden con fallos del navegador', () => {
+    const soloFacing = parseCameraError("Only 'facingMode' and 'deviceId' are supported for 'cameraIdOrConfig'");
+    expect(soloFacing.name).toBe('InvalidVideoConstraints');
+    const exactKey = parseCameraError("'cameraIdOrConfig' object should have exactly 1 key, if passed as an object, found 2 keys");
+    expect(exactKey.name).toBe('InvalidVideoConstraints');
+    expect(parseCameraError('Camera streaming not supported by the browser.').name)
+      .toBe('CameraStreamingNotSupported');
+  });
+
+  it('un mensaje sin nombre conocido devuelve cadena vacía (nunca inventa)', () => {
+    expect(parseCameraError('algo raro pasó').name).toBe('');
+    expect(parseCameraError(undefined)).toEqual({ name: '', message: '' });
+    expect(parseCameraError(null).name).toBe('');
+  });
+});
+
+describe('cameraErrorMessage / cameraErrorTitle con los textos de html5-qrcode', () => {
+  it('el permiso denegado explica qué hacer y no cae en el mensaje genérico', () => {
+    const texto = 'Error getting userMedia, error = NotAllowedError: Permission denied';
+    expect(cameraErrorMessage(texto)).toMatch(/Permiso de cámara denegado/);
+    expect(cameraErrorTitle(parseCameraError(texto).name)).toBe('Falta el permiso de cámara');
+  });
+
+  it('la cámara ocupada se explica como ocupada', () => {
+    const texto = 'Error getting userMedia, error = NotReadableError: Could not start video source';
+    expect(cameraErrorMessage(texto)).toMatch(/El sistema cerró o liberó la cámara/);
+    expect(cameraErrorTitle(parseCameraError(texto).name)).toBe('La cámara no está disponible');
+  });
+
+  it('sin cámara y constraint insatisfecho tienen su propio texto', () => {
+    expect(cameraErrorMessage('Error getting userMedia, error = NotFoundError: x')).toMatch(/No se detectó ninguna cámara/);
+    expect(cameraErrorMessage('Error getting userMedia, error = OverconstrainedError: x')).toMatch(/configuración/);
+  });
+
+  it('un DOMException sigue funcionando igual que antes', () => {
+    expect(cameraErrorMessage(new DOMException('x', 'NotAllowedError'))).toMatch(/Permiso de cámara denegado/);
+    expect(cameraErrorMessage(new DOMException('x', 'AbortError'))).toMatch(/tardó demasiado/);
+  });
+});
+
+describe('isFatalCameraError', () => {
+  it('permiso y hardware bloqueado cortan la cascada', () => {
+    ['NotAllowedError', 'PermissionDeniedError', 'SecurityError', 'NotReadableError', 'TrackStartError']
+      .forEach((nombre) => expect(isFatalCameraError(nombre)).toBe(true));
+  });
+
+  it('un constraint insatisfecho sigue probando la siguiente configuración', () => {
+    ['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotFoundError', '', 'InvalidVideoConstraints']
+      .forEach((nombre) => expect(isFatalCameraError(nombre)).toBe(false));
+  });
+
+  it('el texto de html5-qrcode se reconoce tras normalizar', () => {
+    const nombre = parseCameraError('Error getting userMedia, error = NotAllowedError: Permission denied').name;
+    expect(isFatalCameraError(nombre)).toBe(true);
   });
 });
 

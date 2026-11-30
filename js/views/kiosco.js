@@ -31,6 +31,7 @@ import { isOnline } from '../firebase.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
 import {
   CLOCK_RECHECK_MS,
+  CLOCK_STATE,
   clockBlockedMessage,
   evaluateClockOffset,
   formatOffset as formatClockOffset,
@@ -46,7 +47,9 @@ import {
   clearSavedCameraId,
   detectPlatform,
   getSavedCameraId,
+  isFatalCameraError,
   listCameras,
+  parseCameraError,
   saveCameraId,
 } from '../pwa/camera.js';
 import { hideCameraError, renderCameraError, copiarTexto, textoDiagnostico } from '../ui/diagnosticoPantalla.js';
@@ -206,12 +209,20 @@ export async function refreshClockStatus() {
  */
 export function renderClockWarning(check = lastClockCheck(), { configured = true } = {}) {
   const banner = byId('clock-warning');
-  const blocked = Boolean(check?.blocked);
+  const bloqueadoPorReloj = check?.state === CLOCK_STATE.BLOCKED;
+  const noAutorizado = check?.state === CLOCK_STATE.NO_AUTORIZADO;
+  const blocked = Boolean(check?.blocked) || bloqueadoPorReloj || noAutorizado;
   const unverified = !blocked && check?.state === 'unverified';
   if (banner) {
     setHidden(banner, !blocked);
-    // Mensaje GRANDE y accionable: desfase concreto y pasos para Android/Windows.
-    if (blocked) setText('clock-warning-detail', clockBlockedMessage(check?.offsetMs));
+    // 1.0.1: dos causas distintas, cada una con su mensaje accionable.
+    if (noAutorizado) {
+      setText('clock-warning-title', 'Este dispositivo ya no está autorizado');
+      setText('clock-warning-detail', check?.message
+        || 'Este dispositivo ya no está autorizado. Contacta al administrador.');
+    } else if (bloqueadoPorReloj) {
+      setText('clock-warning-detail', clockBlockedMessage(check?.offsetMs));
+    }
     banner.classList.toggle('version-banner--blocking', blocked);
   }
   // Aviso discreto aparte: la hora no se pudo confirmar (el registro se permite).
@@ -238,7 +249,11 @@ export function formatOffset(offsetMs) {
 
 /** ¿El reloj permite registrar en este momento? */
 export function clockAllowsCheck() {
-  return !evaluateClockOffset(lastClockCheck()?.offsetMs ?? null).blocked;
+  const estado = lastClockCheck();
+  // 1.0.1: un dispositivo NO autorizado también impide registrar (la cola se
+  // conserva; nunca se borra nada).
+  if (estado?.state === CLOCK_STATE.NO_AUTORIZADO) return false;
+  return !evaluateClockOffset(estado?.offsetMs ?? null).blocked;
 }
 
 /** Programa la siguiente comprobación de reloj. */
@@ -357,7 +372,14 @@ export async function stopScanner({ keepFace = false } = {}) {
   if (!keepFace) showFace('actions');
 }
 
-/** Activa la cámara para el check seleccionado. */
+/**
+ * Activa la cámara para el check seleccionado.
+ *
+ * La cascada de constraints se corta en cuanto el fallo normalizado es fatal
+ * (`isFatalCameraError`): `html5-qrcode` rechaza con TEXTO, así que sin
+ * normalizar antes un permiso denegado se reintentaría con configuraciones
+ * distintas y el error se perdería.
+ */
 async function startScanner() {
   showFace('scan');
   hideCameraError();
@@ -391,11 +413,11 @@ async function startScanner() {
       } catch (error) {
         lastError = error;
         await stopScanner({ keepFace: true });
-        // Un error de permiso o de cámara ocupada no se reintenta:
-        // ninguna configuración distinta lo va a resolver.
-        if (error?.name === 'NotAllowedError' || error?.name === 'NotReadableError') {
-          throw error;
-        }
+        // `html5-qrcode` rechaza con un `string`, no con un `Error`: hay que
+        // normalizar ANTES de decidir. Un permiso denegado o una cámara
+        // ocupada no se arreglan probando otra configuración.
+        const { name } = parseCameraError(error);
+        if (isFatalCameraError(name)) throw error;
       }
     }
 
@@ -415,7 +437,8 @@ async function startScanner() {
     // 1.0.1: el error se explica EN PANTALLA (título, mensaje accionable,
     // «Reintentar», «Teclear mi código» y «Detalles técnicos»). El toast queda
     // como aviso breve, no como única explicación.
-    const nombre = String(error?.name ?? '') || 'Error';
+    // El nombre se normaliza: `html5-qrcode` rechaza con texto, sin `name`.
+    const nombre = parseCameraError(error).name || 'Error';
     try {
       await renderCameraError({
         titulo: cameraErrorTitle(nombre),
