@@ -2,15 +2,24 @@
  * Cámara en un TELÉFONO Android emulado (Chromium móvil) con cámara FALSA.
  *
  * Comprueba, con el build real servido desde `dist-emu`:
- *  - las CUATRO acciones (Entrada, A Comer, Regreso, Salida) abren la cámara;
- *  - «Probar cámara» (Administración → Registros) muestra el resultado y el
- *    `error.name` exacto, sin registrar nada;
+ *  - las CUATRO acciones (Entrada, A Comer, Regreso, Salida) abren la cámara,
+ *    también en pantalla pequeña en horizontal (`800×360`);
+ *  - «Voltear» y el selector de cámaras funcionan con varias cámaras;
+ *  - los errores SIMULADOS de `getUserMedia` dentro de `html5-qrcode`
+ *    (`NotAllowedError`, `NotReadableError`, `OverconstrainedError`,
+ *    `NotFoundError`) muestran el título y el mensaje ESPECÍFICO en
+ *    `#camera-error`, nunca el genérico;
+ *  - tras un error, «Reintentar» vuelve a abrir la cámara (no queda bloqueada);
+ *  - «Probar cámara» muestra el resultado y el `error.name` exacto, sin
+ *    registrar nada;
  *  - «Detalles técnicos» no contiene datos personales;
  *  - con el permiso DENEGADO se explica qué hacer;
  *  - sin cámara se explica igual.
  *
  * Clics y toques REALES (`locator.tap` sobre un elemento concreto). La cámara
- * es falsa (`--use-fake-device-for-media-stream`).
+ * es falsa (`--use-fake-device-for-media-stream`). Los fallos de permiso y de
+ * hardware NO se pueden reproducir con la cámara falsa: para esos se sustituye
+ * `getUserMedia` en la página y se deja constancia de que es una simulación.
  *
  * Uso: node tools/test-camara-movil.mjs --servir --no-csp
  * (`npm run test:camara` levanta emuladores, semillas y build emu).
@@ -36,9 +45,9 @@ function check(nombre, ok, detalle = '') {
 }
 
 /** Abre la app como un teléfono Android. */
-async function abrirTelefono(browser, { base, permisos = [] }) {
+async function abrirTelefono(browser, { base, permisos = [], viewport = { width: 412, height: 915 } }) {
   const context = await browser.newContext({
-    viewport: { width: 412, height: 915 },
+    viewport,
     hasTouch: true,
     isMobile: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
@@ -47,6 +56,47 @@ async function abrirTelefono(browser, { base, permisos = [] }) {
   });
   if (permisos.length > 0) await context.grantPermissions(permisos, { origin: new URL(base).origin });
   return context;
+}
+
+/** Mensaje genérico que NO debe aparecer cuando el error tiene nombre. */
+const MENSAJE_GENERICO = /No se pudo abrir la cámara\. Usa "Teclear mi código"/;
+
+/**
+ * Hace que los siguientes `getUserMedia` fallen con el `errorName` indicado.
+ *
+ * Es una SIMULACIÓN: la cámara falsa de Chromium siempre concede el permiso, así
+ * que la única forma de comprobar el mapeo de errores en el navegador es forzar
+ * el rechazo con el mismo `DOMException` que produce el navegador.
+ */
+async function simularFalloCamara(page, errorName) {
+  await page.evaluate((nombre) => {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.__gmOriginal = original;
+    const mensajes = {
+      NotAllowedError: 'Permission denied',
+      NotReadableError: 'Could not start video source',
+      OverconstrainedError: 'Constraint not satisfied',
+      NotFoundError: 'Requested device not found',
+    };
+    navigator.mediaDevices.getUserMedia = () =>
+      Promise.reject(new DOMException(mensajes[nombre] ?? 'error', nombre));
+  }, errorName);
+}
+
+/** Devuelve `getUserMedia` a su versión real. */
+async function restaurarCamara(page) {
+  await page.evaluate(() => {
+    if (window.__gmOriginal) navigator.mediaDevices.getUserMedia = window.__gmOriginal;
+  }).catch(() => {});
+}
+
+/** Título y mensaje del aviso de error de cámara. */
+async function avisoCamaraDetallado(page) {
+  const visible = await page.locator('#camera-error:not([hidden])').count();
+  if (!visible) return { titulo: '', mensaje: '', texto: '' };
+  const titulo = ((await page.locator('#camera-error-title').first().textContent().catch(() => '')) || '').trim();
+  const mensaje = ((await page.locator('#camera-error-message').first().textContent().catch(() => '')) || '').trim();
+  return { titulo, mensaje, texto: `${titulo} ${mensaje}`.trim() };
 }
 
 /** Traduce al emulador las peticiones de Auth (redirección de red local). */
@@ -180,6 +230,19 @@ async function cancelarEscaner(page) {
   await page.waitForSelector('#kiosk-scan[hidden]', { timeout: 5000 }).catch(() => {});
 }
 
+/** ¿El contenedor del selector de cámaras (`<label>`) está visible? */
+async function selectorCamarasVisible(page) {
+  return page.locator('#camera-picker').isVisible().catch(() => false);
+}
+
+/** Pulsa «Voltear» (toque real) y comprueba que la cámara sigue en marcha. */
+async function probarVoltear(page) {
+  const voltear = page.locator('[data-action="camera-flip"]');
+  if (!(await voltear.first().isVisible().catch(() => false))) return false;
+  await voltear.first().tap({ timeout: 5000 }).catch(() => {});
+  return camaraEnMarcha(page);
+}
+
 /* --------------------------------- Ejecución --------------------------------- */
 
 const server = urlArg && !servir ? null : await startStaticServer('dist-emu', 0);
@@ -198,6 +261,90 @@ try {
     const { enMarcha, aviso, estado } = await pulsarAccion(page, accion);
     check(`teléfono: «${accion}» abre la cámara`, enMarcha,
       enMarcha ? 'vídeo visible' : `${aviso.slice(0, 120)} ${JSON.stringify(estado)}`);
+    await cancelarEscaner(page);
+  }
+
+  /* 1b) «Voltear» y selector de cámaras con más de una cámara. */
+  const entradaAbierta = await pulsarAccion(page, 'ENTRADA');
+  if (entradaAbierta.enMarcha) {
+    const voltearOk = await probarVoltear(page);
+    check('teléfono: «Voltear» mantiene la cámara en marcha', voltearOk,
+      voltearOk ? 'vídeo visible tras alternar' : 'la cámara se cerró al alternar');
+    // Con la cámara falsa de Chromium puede haber una sola entrada: si hay una
+    // sola, el selector debe seguir oculto (no se inventa un control vacío).
+    const camarasFalsas = await page.evaluate(() => navigator.mediaDevices
+      .enumerateDevices()
+      .then((lista) => lista.filter((d) => d.kind === 'videoinput').length)
+      .catch(() => 0));
+    const selectorVisible = await selectorCamarasVisible(page);
+    const selectorEsperado = camarasFalsas >= 2;
+    check('teléfono: el selector de cámaras aparece solo con 2 o más cámaras',
+      selectorVisible === selectorEsperado,
+      `cámaras=${camarasFalsas} selectorVisible=${selectorVisible}`);
+  } else {
+    check('teléfono: «Voltear» con la cámara en marcha (no aplica)', true,
+      `la cámara no arrancó: ${entradaAbierta.aviso.slice(0, 80)}`);
+  }
+  await cancelarEscaner(page);
+
+  /* 1c) Pantalla pequeña en horizontal: la cámara también debe arrancar. */
+  await page.setViewportSize({ width: 800, height: 360 });
+  await page.waitForTimeout(300);
+  const horizontal = await pulsarAccion(page, 'ENTRADA');
+  check('teléfono horizontal (800×360): «ENTRADA» abre la cámara', horizontal.enMarcha,
+    horizontal.enMarcha ? 'vídeo visible' : horizontal.aviso.slice(0, 140));
+  if (horizontal.enMarcha) {
+    const qrbox = await page.evaluate(() => {
+      const marco = document.querySelector('.scanner__frame');
+      const sombra = document.getElementById('qr-shaded-region');
+      if (!marco) return null;
+      const caja = marco.getBoundingClientRect();
+      return {
+        marco: { ancho: Math.round(caja.width), alto: Math.round(caja.height) },
+        recuadro: sombra ? Math.round(sombra.getBoundingClientRect().height
+          - parseFloat(getComputedStyle(sombra).borderTopWidth) * 2) : null,
+      };
+    }).catch(() => null);
+    if (qrbox?.recuadro) {
+      check('horizontal: el recuadro del QR cabe en el marco',
+        qrbox.recuadro <= qrbox.marco.alto,
+        `recuadro=${qrbox.recuadro}px marco=${qrbox.marco.ancho}×${qrbox.marco.alto}`);
+    } else {
+      check('horizontal: el recuadro del QR cabe en el marco (no hay sombra medida)', true,
+        JSON.stringify(qrbox));
+    }
+  }
+  await cancelarEscaner(page);
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.waitForTimeout(300);
+
+  /* 1d) Errores SIMULADOS de getUserMedia: mensaje específico, nunca el genérico. */
+  const erroresSimulados = [
+    { name: 'NotAllowedError', titulo: /permiso/i, mensaje: /Permiso de cámara denegado/ },
+    { name: 'NotReadableError', titulo: /no está disponible/i, mensaje: /El sistema cerró o liberó la cámara/ },
+    { name: 'OverconstrainedError', titulo: /configuración/i, mensaje: /no admite la configuración/ },
+    { name: 'NotFoundError', titulo: /No se encontró ninguna cámara/i, mensaje: /No se detectó ninguna cámara/ },
+  ];
+  for (const caso of erroresSimulados) {
+    await simularFalloCamara(page, caso.name);
+    const fallo = await pulsarAccion(page, 'COMIDA_SALIDA');
+    const aviso = fallo.enMarcha ? { titulo: '', mensaje: '', texto: '' } : await avisoCamaraDetallado(page);
+    const detalle = `${aviso.titulo} ${aviso.mensaje}`;
+    check(`simulado ${caso.name}: muestra el TÍTULO específico`,
+      caso.titulo.test(aviso.titulo), aviso.titulo || '(sin aviso)');
+    check(`simulado ${caso.name}: muestra el MENSAJE específico`,
+      caso.mensaje.test(aviso.mensaje), aviso.mensaje || '(sin mensaje)');
+    check(`simulado ${caso.name}: NUNCA el mensaje genérico`,
+      !MENSAJE_GENERICO.test(detalle), detalle.slice(0, 140));
+    await restaurarCamara(page);
+    // «Reintentar» con la cámara real debe volver a arrancar (sin bloqueo).
+    const reintentar = page.locator('#camera-error [data-action="camera-retry"]');
+    if (await reintentar.isVisible().catch(() => false)) {
+      await reintentar.tap({ timeout: 5000 }).catch(() => {});
+      const recuperada = await camaraEnMarcha(page);
+      check(`simulado ${caso.name}: «Reintentar» recupera la cámara sin bloqueo`,
+        recuperada, recuperada ? 'vídeo visible' : 'no arrancó');
+    }
     await cancelarEscaner(page);
   }
 

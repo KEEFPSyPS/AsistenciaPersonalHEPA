@@ -4,13 +4,18 @@
  * No registra nada, no envía nada y no guarda nada: pide un stream de vídeo,
  * lo apaga enseguida y devuelve el resultado con el `error.name` exacto.
  */
-import { CAMERA_ERRORS, cameraConstraints, stopStream } from '../pwa/camera.js';
+import { CAMERA_ERRORS, cameraConstraints, cameraErrorMessage, cameraErrorTitle, parseCameraError, stopStream } from '../pwa/camera.js';
 
 /** Tiempo máximo que se espera a que la cámara responda. */
 export const CAMERA_TEST_TIMEOUT_MS = 8000;
 
 /**
  * Resultado legible de una prueba (función pura, para poder probarla).
+ *
+ * El mapeo de errores NO se duplica: se reutiliza `cameraErrorMessage()` y
+ * `cameraErrorTitle()` de `js/pwa/camera.js`, así que «Probar cámara» explica
+ * `AbortError`, `SecurityError`, `TimeoutError` y `TrackStartError` igual que
+ * el escáner.
  *
  * @param {{ok: boolean, errorName?: string, devolvioVideo?: boolean, secure?: boolean}} prueba
  * @returns {{exito: boolean, titulo: string, detalle: string, errorName: string}}
@@ -26,17 +31,18 @@ export function describirPruebaCamara({ ok, errorName = '', devolvioVideo = fals
       errorName: '',
     };
   }
-  const mensaje = errorName === 'NotAllowedError' ? CAMERA_ERRORS.denied
-    : errorName === 'NotFoundError' ? CAMERA_ERRORS.notFound
-      : errorName === 'NotReadableError' ? CAMERA_ERRORS.notReadable
-        : errorName === 'OverconstrainedError' ? CAMERA_ERRORS.overconstrained
-          : !secure ? CAMERA_ERRORS.insecure
-            : CAMERA_ERRORS.unknown;
+  const nombre = String(errorName ?? '');
+  const mensaje = !secure && !nombre
+    ? CAMERA_ERRORS.insecure
+    : cameraErrorMessage({ name: nombre, message: nombre });
+  const tituloTecnico = cameraErrorTitle(parseCameraError({ name: nombre }).name);
   return {
     exito: false,
     titulo: 'La cámara NO funciona',
-    detalle: mensaje,
-    errorName: errorName || '(sin nombre)',
+    // Se añade el motivo corto para que, sin abrir «Detalles técnicos», se
+    // entienda qué pasó («Falta el permiso de cámara. …»).
+    detalle: nombre ? `${tituloTecnico}. ${mensaje}` : mensaje,
+    errorName: nombre || '(sin nombre)',
   };
 }
 

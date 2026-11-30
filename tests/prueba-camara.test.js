@@ -64,8 +64,33 @@ describe('describirPruebaCamara', () => {
     expect(describirPruebaCamara({ ok: false, errorName: 'Raro' }).detalle).toMatch(/No se pudo abrir la cámara/);
   });
 
+  it('los errores que antes caían en el mensaje genérico tienen su texto', () => {
+    expect(describirPruebaCamara({ ok: false, errorName: 'AbortError' }).detalle).toMatch(/tardó demasiado/);
+    expect(describirPruebaCamara({ ok: false, errorName: 'SecurityError' }).detalle).toMatch(/bloqueó la cámara por seguridad/);
+    expect(describirPruebaCamara({ ok: false, errorName: 'TimeoutError' }).detalle).toMatch(/no respondió a tiempo/);
+    expect(describirPruebaCamara({ ok: false, errorName: 'TrackStartError' }).detalle).toMatch(/El sistema cerró o liberó/);
+    ['AbortError', 'SecurityError', 'TimeoutError', 'TrackStartError'].forEach((nombre) => {
+      expect(describirPruebaCamara({ ok: false, errorName: nombre }).detalle)
+        .not.toMatch(/No se pudo abrir la cámara\. Usa/);
+    });
+  });
+
+  it('añade el título corto del motivo delante del consejo', () => {
+    expect(describirPruebaCamara({ ok: false, errorName: 'NotAllowedError' }).detalle)
+      .toMatch(/^Falta el permiso de cámara\. /);
+    expect(describirPruebaCamara({ ok: false, errorName: 'NotFoundError' }).detalle)
+      .toMatch(/^No se encontró ninguna cámara\. /);
+  });
+
+  it('sin contexto seguro y sin nombre lo dice (no el mensaje genérico)', () => {
+    const texto = describirPruebaCamara({ ok: false, errorName: '', secure: false });
+    expect(texto.detalle).toMatch(/conexión segura \(HTTPS\)/);
+    expect(texto.errorName).toBe('(sin nombre)');
+  });
+
   it('conserva el error.name exacto para «Detalles técnicos»', () => {
     expect(describirPruebaCamara({ ok: false, errorName: 'NotReadableError' }).errorName).toBe('NotReadableError');
     expect(describirPruebaCamara({ ok: false }).errorName).toBe('(sin nombre)');
+    expect(describirPruebaCamara({ ok: true }).errorName).toBe('');
   });
 });

@@ -432,7 +432,9 @@ export function cameraErrorMessage(error) {
     case 'TimeoutError':
       return CAMERA_ERRORS.timeout;
     default:
-      if (window.isSecureContext === false) return CAMERA_ERRORS.insecure;
+      // Con `typeof`: este módulo se importa también fuera del navegador
+      // (vitest) y `window` no existe allí.
+      if (typeof window !== 'undefined' && window.isSecureContext === false) return CAMERA_ERRORS.insecure;
       if (!navigator.mediaDevices?.getUserMedia) return CAMERA_ERRORS.unsupported;
       return CAMERA_ERRORS.unknown;
   }
@@ -440,7 +442,8 @@ export function cameraErrorMessage(error) {
 
 /** Indica si el contexto permite usar la cámara. */
 export function isCameraSupported() {
-  return Boolean(navigator.mediaDevices?.getUserMedia) && window.isSecureContext !== false;
+  const secure = typeof window === 'undefined' || window.isSecureContext !== false;
+  return Boolean(navigator.mediaDevices?.getUserMedia) && secure;
 }
 
 /**
