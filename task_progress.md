@@ -555,6 +555,37 @@ Ver `docs/REPUBLICACION.md` §6: pintar la versión, UI de cámara, dejar
 
 ---
 
+## 19/11/2026 — Correcciones a la Prioridad 1 (revisión del usuario)
+
+Todo verificado en disco; lo congelado (`firestore.rules`,
+`integrity.manifest.json`, `firebase.json`, `firestore.indexes.json`,
+`.firebaserc`, `storage.rules`) **no cambió** (SHA-256 idénticos).
+
+1. **Recuento fiable de documentos** (`tools/firestore-emulador.mjs`): ruta REST
+   correcta + `Authorization: Bearer owner`; **lanza** si no puede contar (antes
+   devolvía `-1` y «0 documentos» no demostraba nada). `npm run test:reloj`
+   ahora comprueba `6 -> 6` documentos y **cola local vacía**.
+2. **Compatibilidad de esquema** (`tests/contrato-esquema.js`,
+   `tests/extractor-claves.js`, `tests/esquema-compatibilidad.test.js`): las
+   claves de `attendance_logs` y del resto de escrituras se comparan con una
+   lista fija. «Hora sin verificar» vive solo en la cola local.
+3. **`version.json` fuera del precache**: `globIgnores: ['version.json']` en
+   `vite.config.js` y consulta con `version.json?t=…`, `cache: 'no-store'`.
+4. **Versión veraz**: el build añade `+` al commit si el árbol tiene cambios
+   (`80b9582+`) y `build:prod` **rechaza** un árbol sucio (compilar siempre
+   después de hacer commit).
+5. **Errores de autenticación del reloj**: `clasificarErrorAuth()` distingue red
+   (permite y marca) de autorización (`auth/user-disabled`,
+   `auth/user-token-expired`, `auth/user-not-found`, `auth/invalid-user-token`):
+   bloquea, conserva la cola y muestra «Este dispositivo ya no está autorizado.
+   Contacta al administrador» en el kiosco y en el diagnóstico.
+6. **Tres zonas horarias**: `npm run test:reloj:tz` (UTC, Los_Angeles, México),
+   y «reloj cambiado con la app abierta» en Playwright (6/6 en las tres).
+7. **Sin bytes corruptos**: `verify:encoding` (231 archivos), lint 0 y Vitest en
+   verde.
+
+---
+
 ## Fases siguientes
 
 - [x] **Fase 2** — Quitar "Becarios" (Personal con los 4 checks) y nueva

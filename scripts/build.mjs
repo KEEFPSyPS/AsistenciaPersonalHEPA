@@ -19,6 +19,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { commitParaVersion } from '../js/utils/version.js';
 
 const MODES = ['prod', 'emu', 'debug'];
 const mode = MODES.includes(process.argv[2]) ? process.argv[2] : 'prod';
@@ -36,10 +37,18 @@ const EMU_PROJECT = 'demo-hepa';
  * personales.
  */
 const packageVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
-const commit = String(
+const commitCompleto = String(
   process.env.GITHUB_SHA
   || String(spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', shell: false }).stdout ?? '').trim(),
-).replace(/[^0-9a-fA-F]/g, '').slice(0, 7).toLowerCase();
+);
+/**
+ * ¿Hay cambios sin confirmar? Se consulta `git status --porcelain` y, si los
+ * hay, la versión visible lleva `+` (`18364be+`). Un build de PRODUCCIÓN con el
+ * árbol sucio se RECHAZA: la versión publicada debe corresponder a un commit.
+ */
+const salidaGit = spawnSync('git', ['status', '--porcelain'], { encoding: 'utf8', shell: false });
+const arbolConCambios = salidaGit.status !== 0 || String(salidaGit.stdout ?? '').trim().length > 0;
+const commit = commitParaVersion(commitCompleto, arbolConCambios);
 const buildDate = new Date().toISOString();
 
 /** Marcas que NUNCA deben aparecer en un build de producción. */
@@ -70,6 +79,17 @@ function loadDotEnv(file) {
 
 /** Ejecuta `vite build` con las variables del modo. */
 function build() {
+  // 1.0.1: la versión PUBLICADA debe corresponder a un commit. Se compila
+  // siempre después de hacer commit; con cambios sin confirmar se aborta (el
+  // modo `emu` de las pruebas no se bloquea). `ALLOW_DIRTY_BUILD=1` solo para
+  // un `build:debug`/`build:prod` de inspección local, nunca para desplegar.
+  if (!isEmu && !isDebug && arbolConCambios && process.env.ALLOW_DIRTY_BUILD !== '1') {
+    console.error('\n⛔ El árbol de trabajo tiene cambios sin confirmar.\n');
+    console.error('   Haz commit (o descarta los cambios) y vuelve a compilar:');
+    console.error('   la versión publicada debe corresponder a un commit concreto.');
+    console.error('   La versión visible llevaría el marcador «+» (árbol sucio).\n');
+    process.exit(1);
+  }
   const outPath = path.join(root, outDir);
   if (fs.existsSync(outPath)) {
     fs.rmSync(outPath, { recursive: true, force: true });

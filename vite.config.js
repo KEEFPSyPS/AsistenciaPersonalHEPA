@@ -56,6 +56,15 @@ export default defineConfig({
         // Precache de TODO el build: incluye los chunks dinámicos
         // (html5-qrcode, jspdf, xlsx, qrcode), el CSS estático y los íconos.
         globPatterns: ['**/*.{js,css,html,webp,png,svg,woff2,json,txt}'],
+        /*
+         * 1.0.1: `version.json` NUNCA se precachea. Lo escribe `scripts/build.mjs`
+         * después de la build y la app lo consulta con marca de tiempo
+         * (`version.json?t=…`, `cache: 'no-store'`): si estuviera en el precache,
+         * el service worker devolvería la versión antigua y el aviso de
+         * «versión nueva» no aparecería hasta el siguiente despliegue.
+         * Se excluye de forma EXPLÍCITA para que no dependa del orden del build.
+         */
+        globIgnores: ['version.json'],
         // Los archivos grandes del build se precachean igual: la tablet debe
         // poder exportar reportes sin conexión.
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

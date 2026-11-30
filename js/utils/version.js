@@ -94,3 +94,29 @@ export function versionBase(texto = '') {
   const numeros = parseVersion(texto);
   return numeros ? numeros.join('.') : '';
 }
+
+/** Marca que indica que el árbol de trabajo tenía cambios sin confirmar. */
+export const MARCA_ARBOL_SUCIO = '+';
+
+/**
+ * Indica si hay cambios sin confirmar (salida de `git status --porcelain`).
+ * @param {string} salida
+ * @returns {boolean}
+ */
+export function arbolSucio(salida = '') {
+  return String(salida).trim().length > 0;
+}
+
+/**
+ * Commit con la marca de árbol sucio: `18364be` (limpio) o `18364be+` (sucio).
+ * Sin commit y árbol sucio → `sin-confirmar`.
+ *
+ * @param {string} commit SHA (corto o completo)
+ * @param {boolean} sucio
+ * @returns {string}
+ */
+export function commitParaVersion(commit = '', sucio = false) {
+  const corto = shortCommit(commit);
+  if (!corto) return sucio ? 'sin-confirmar' : '';
+  return sucio ? `${corto}${MARCA_ARBOL_SUCIO}` : corto;
+}

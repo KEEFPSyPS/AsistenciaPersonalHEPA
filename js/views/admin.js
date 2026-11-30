@@ -22,6 +22,8 @@ import { actionLabel, emptyStateMarkup, logDayGroupsMarkup } from '../ui/render.
 import { SEND_STATE, canRetry, entriesByState, rejectedReasonLabel, rejectedToCsv } from '../offline/ledger.js';
 import { queueSummary, syncNow } from '../offline/sync.js';
 import { reintentarRechazado } from '../asistencia.js';
+import { renderDiagnosticoTecnico } from '../ui/diagnosticoPantalla.js';
+import { cspViolations } from './kiosco.js';
 import { renderPeople } from './personas.js';
 import { renderRecords } from './registros.js';
 
@@ -588,6 +590,8 @@ function clockCheckForDiagnostics() {
 export function renderTimezoneDiagnostics() {
   const rowsHost = byId('diag-rows');
   if (!rowsHost) return;
+  // 1.0.1: versión visible + «Detalles técnicos» copiables (sin datos).
+  void renderDiagnosticoTecnico(cspViolations);
   const rows = diagnosticRows({ clock: clockCheckForDiagnostics() });
   rowsHost.innerHTML = rows.map((row) => `
     <div class="diag-row">

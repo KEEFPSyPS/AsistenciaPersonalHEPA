@@ -37,7 +37,7 @@ describe('comprobarVersionPublicada', () => {
     const fetchImpl = vi.fn().mockResolvedValue(respuestaJson('1.0.2'));
     const resultado = await comprobarVersionPublicada({ fetchImpl, ahora: '1.0.1 (prod)' });
     expect(resultado).toEqual({ version: '1.0.2', antigua: true });
-    expect(fetchImpl.mock.calls[0][0]).toContain('version.json');
+    expect(fetchImpl.mock.calls[0][0]).toContain('version.json?t=');
     expect(fetchImpl.mock.calls[0][1].cache).toBe('no-store');
   });
 

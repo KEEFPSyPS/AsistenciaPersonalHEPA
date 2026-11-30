@@ -144,26 +144,47 @@ export function currentModalId() {
 }
 
 /**
- * Delegación ÚNICA de los clics dentro de los modales, en `document`.
+ * Delegación ÚNICA de los clics de cierre, en `document`.
  *
  * Los modales son HERMANOS de las vistas, así que el manejador delegado del
  * panel (`#view-admin`) no los ve: por eso el botón «Cerrar» del detalle no
- * hacía nada. Aquí se atienden las dos acciones de cierre:
+ * hacía nada. Aquí se atienden TODAS las acciones de cierre/cancelación:
  *  - `close-modal` (botón de la esquina de cada modal),
- *  - `close-log-detail` (barra de acciones del detalle).
+ *  - `close-log-detail` (barra de acciones del detalle),
+ *  - `confirm-cancel` (cancelar de la confirmación y de la cara del kiosco),
+ *  - `#cancel-abort` (cancelar de la anulación con motivo).
  *
- * Cualquier otra acción del modal (por ejemplo «anular desde el detalle») sigue
- * yendo por su delegación de siempre (`main.js`), que también escucha en
- * `document` para estos casos.
+ * Antes, `confirm-cancel` y `#cancel-abort` dependían SOLO de la delegación de
+ * su vista: si esa vista estaba oculta (o el modal vive fuera de ella) el
+ * botón no respondía. Ahora pasan por la misma ruta que los demás cierres.
+ *
+ * El resto de acciones del modal (por ejemplo «anular desde el detalle») sigue
+ * por su delegación de siempre (`main.js`), que también escucha en `document`.
  */
+const SELECTOR_CIERRE = '[data-action="close-modal"], [data-action="close-log-detail"], [data-action="confirm-cancel"], #cancel-abort';
+
+/**
+ * ¿El elemento pulsado es un control de cierre/cancelación?
+ * @param {Element|null} element
+ * @returns {boolean}
+ */
+export function esControlDeCierre(element) {
+  return Boolean(element?.closest?.(SELECTOR_CIERRE));
+}
+
 function initModalClickDelegation() {
   if (typeof document === 'undefined') return;
   document.addEventListener('click', (event) => {
-    const overlay = event.target?.closest?.('.modal-overlay');
-    // Solo actúa dentro de un modal: los clics del panel los ve `#view-admin`.
-    if (!overlay) return;
-    const target = event.target.closest?.('[data-action="close-modal"], [data-action="close-log-detail"]');
+    // Solo se actúa DENTRO de un modal: fuera de él, `confirm-cancel` (kiosco)
+    // y `#cancel-abort` (anulación) tienen su propia delegación con su lógica
+    // (cerrar sesión de confirmación, cancelar el formulario…). Aquí se unifica
+    // la parte común: cerrar el modal y devolver el foco, que es justo lo que
+    // faltaba cuando el modal vivía fuera de la vista.
+    const target = event.target?.closest?.(SELECTOR_CIERRE);
     if (!target) return;
+    const overlay = target.closest('.modal-overlay');
+    if (!overlay) return;
+    if (!overlay.classList.contains('is-open')) return;
     closeModal(overlay.id);
     onClose?.(overlay.id);
   }, true);

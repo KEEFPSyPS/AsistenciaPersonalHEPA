@@ -782,8 +782,15 @@
 }
 
 @media (min-width: 48rem) {
+  /*
+   * En escritorio los filtros están siempre abiertos: el botón «Filtros»
+   * (que solo los colapsa en móvil) se OCULTA de verdad. Antes solo tenía
+   * `pointer-events: none`: seguía visible y enfocable con el teclado, así que
+   * era un control que no respondía a nada (defecto detectado por la prueba de
+   * «clic en todo» en 1280×800).
+   */
   .filters__toggle {
-    pointer-events: none;
+    display: none;
   }
 
   .filters__toggle-chevron {

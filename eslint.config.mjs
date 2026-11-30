@@ -118,11 +118,31 @@ export default [
     rules: baseRules,
   },
   {
-    // Servicio de trabajadores auxiliares (Service Worker / Workbox): contexto
-    // de worker, sin `window`.
+    /*
+     * Servicio de trabajadores auxiliares (Service Worker / Workbox): contexto
+     * de worker, sin `window`.
+     *
+     * REGLA DE ORDEN (antes fallaba en silencio): en la configuración plana el
+     * ÚLTIMO bloque que casa con un archivo es el que manda, y su
+     * `languageOptions` se combina pero sus `rules` también. Como este bloque
+     * va DESPUÉS del bloque general de `js/**`, si no declarara las reglas, el
+     * archivo perdería `no-undef` y demás comprobaciones. Por eso lleva el
+     * mismo `baseRules` y los plugins: aquí SOLO se amplían los globals
+     * (se añaden los de service worker), sin debilitar ninguna regla.
+     * Lo comprueba `tests/eslint-config.test.js`.
+     */
     files: ['js/pwa/register-sw.js'],
     languageOptions: {
-      globals: { ...globals.browser, ...globals.serviceworker },
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        ...globals.browser,
+        ...globals.serviceworker,
+        __USE_EMULATORS__: 'readonly',
+        __EMULATOR_PROJECT__: 'readonly',
+      },
     },
+    plugins: { 'no-unsanitized': noUnsanitized, security },
+    rules: baseRules,
   },
 ];

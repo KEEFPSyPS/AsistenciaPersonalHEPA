@@ -148,28 +148,82 @@ const CLIC_TIMEOUT_MS = 1500;
 /** Tope de tiempo por vista: una pasada colgada no debe bloquear toda la prueba. */
 const LIMITE_PASADA_MS = 90000;
 
-/** ¿El elemento tiene tamaño en pantalla? (no depende del atributo `hidden`). */
+/**
+ * ¿El elemento tiene tamaño en pantalla? (no depende del atributo `hidden`).
+ *
+ * Distingue tres casos:
+ *  - `oculto:<motivo>`: el control NO es visible (display/visibility, ancestro
+ *    oculto o tamaño 0) → se omite sin fallar.
+ *  - `inert:<ancestro>`: está visible pero dentro de un subárbol inerte.
+ *  - `visible`: se puede pulsar.
+ */
 async function tieneTamano(locator) {
   return locator.evaluate((el) => {
     const inerte = el.closest('[inert]');
     if (inerte) return `inert:${inerte.tagName}#${inerte.id || inerte.className}`;
     const estilo = getComputedStyle(el);
-    if (estilo.display === 'none' || estilo.visibility === 'hidden') return 'sin-tamano';
+    if (estilo.display === 'none' || estilo.visibility === 'hidden') return 'oculto:estilo';
+    // `hidden` en el propio control o en un ancestro: no se pinta.
+    if (el.closest('[hidden]')) return 'oculto:hidden';
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 ? 'visible' : 'sin-tamano';
-  }).catch(() => 'sin-tamano');
+    if (!(rect.width > 0 && rect.height > 0)) return 'oculto:tamano-0';
+    return 'visible';
+  }).catch(() => 'oculto:error');
 }
 
 /** Clic REAL (toque en móvil, ratón en escritorio). */
 async function clickReal(page, locator, touch) {
   const estado = await tieneTamano(locator);
   if (estado.startsWith('inert')) return `omitido:${estado}`;
-  if (estado === 'sin-tamano') return 'no-visible';
+  // `oculto:…` = el control no se ve (oculto de verdad): se omite.
+  if (estado.startsWith('oculto')) return 'no-visible';
+  if (estado !== 'visible') return 'visible-sin-tamano';
   const caja = await locator.boundingBox().catch(() => null);
   if (!caja) return 'no-visible';
   if (touch) await page.touchscreen.tap(caja.x + caja.width / 2, caja.y + caja.height / 2);
   else await locator.click({ timeout: CLIC_TIMEOUT_MS });
   return 'pulsado';
+}
+
+/**
+ * Cambia de vista DENTRO de la página, sin recargar ni volver a iniciar sesión.
+ *
+ * Es la restauración barata de la Prioridad 2: `ui/views.js` expone la
+ * navegación a través de los botones reales de la app, así que se pulsa el
+ * control que lleva a la vista pedida. Devuelve `false` si no se puede (por
+ * ejemplo, si hay que volver a iniciar sesión), y entonces el llamador recarga.
+ *
+ * @param {import('playwright').Page} page
+ * @param {'view-admin'|'view-kiosco'|'view-login'} vista
+ * @returns {Promise<boolean>}
+ */
+async function resturarVistaEnPagina(page, vista) {
+  const actual = await page.evaluate(() => [...document.querySelectorAll('.view')]
+    .find((elemento) => !elemento.classList.contains('hidden'))?.id ?? null);
+  if (actual === vista) return true;
+  if (vista === 'view-kiosco') {
+    // «Volver al kiosco» existe en la pantalla de acceso; desde el panel se usa
+    // el enlace «Administración» del pie del kiosco (Salir cierra la sesión).
+    const volver = page.locator('#view-login [data-action="go-kiosco"]');
+    if (await volver.count()) await volver.click({ timeout: 5000 }).catch(() => {});
+  } else if (vista === 'view-login') {
+    await page.click('[data-action="go-login"]', { timeout: 5000 }).catch(() => {});
+  } else if (vista === 'view-admin') {
+    // Para llegar al panel hace falta sesión: si el formulario ya NO está
+    // visible, la sesión sigue abierta y basta con volver a entrar a la vista.
+    const enLogin = await page.locator('#view-login:not([hidden])').count();
+    if (!enLogin) return false;
+    const formularioVisible = await page.locator('#login-form:not([hidden])').count();
+    if (!formularioVisible) return false;
+    await escribir(page, '#login-email', ADMIN.email);
+    await escribir(page, '#login-password', ADMIN.password);
+    await page.click('#login-submit');
+    await page.waitForSelector('#view-admin:not([hidden])', { timeout: 20000 }).catch(() => {});
+  }
+  await page.waitForTimeout(400);
+  const despues = await page.evaluate(() => [...document.querySelectorAll('.view')]
+    .find((elemento) => !elemento.classList.contains('hidden'))?.id ?? null);
+  return despues === vista;
 }
 
 /**
@@ -275,9 +329,9 @@ async function pulsarTodo(page, touch, contexto, actividad = null) {
     }
     if (estado !== 'pulsado') {
       if (process.env.HEPA_TEST_DEBUG === '1') console.log(`     [clics] ${etiqueta} → ${estado}`);
-      // El detalle de por qué no se pudo pulsar distingue un control realmente
-      // inaccesible (fallo) de uno que se repintó (esperado).
-      if (estado === 'visible-bloqueado' || estado.startsWith('error')) {
+      // Un control VISIBLE que no se puede pulsar es un FALLO: no se salta en
+      // silencio (un `sin-tamano` visible, un bloqueo o un error de clic).
+      if (estado === 'visible-sin-tamano' || estado === 'visible-bloqueado' || estado.startsWith('error')) {
         resultados.push({ nombre: `${contexto} · ${etiqueta} · NO pulsable (${estado})`, ok: false });
       }
       continue;
@@ -309,22 +363,33 @@ async function pulsarTodo(page, touch, contexto, actividad = null) {
     const esperada = contexto.includes('admin') ? 'view-admin' : 'view-kiosco';
     if (!vistaActual || vistaActual !== esperada) {
       console.log(`     [cambio de vista] ${etiqueta} llevó a ${vistaActual}: se restaura la vista`);
-      await page.goto(base, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(800);
-      if (contexto.includes('admin')) {
-        // Volver a entrar como administrador requiere sesión: se restaura.
-        await page.click('[data-action="go-login"]', { timeout: 8000 }).catch(() => {});
+      // Prioridad 2: restauración BARATA. Recargar y volver a iniciar sesión por
+      // cada control (2-4 s × decenas de controles) hacía que la pasada se
+      // agotara. Ahora se cambia de vista en la misma página cuando la sesión
+      // del panel sigue abierta; solo si se perdió se recarga.
+      const restaurada = await resturarVistaEnPagina(page, esperada);
+      if (!restaurada) {
+        await page.goto(base, { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(800);
-        if (await page.locator('#login-form:not([hidden])').count()) {
-          await escribir(page, '#login-email', ADMIN.email);
-          await escribir(page, '#login-password', ADMIN.password);
-          await page.click('#login-submit');
-          await page.waitForSelector('#view-admin:not([hidden])', { timeout: 20000 }).catch(() => {});
-          await page.waitForTimeout(1200);
+        if (contexto.includes('admin')) {
+          await page.click('[data-action="go-login"]', { timeout: 8000 }).catch(() => {});
+          await page.waitForTimeout(800);
+          if (await page.locator('#login-form:not([hidden])').count()) {
+            await escribir(page, '#login-email', ADMIN.email);
+            await escribir(page, '#login-password', ADMIN.password);
+            await page.click('#login-submit');
+            await page.waitForSelector('#view-admin:not([hidden])', { timeout: 20000 }).catch(() => {});
+            await page.waitForTimeout(1200);
+          }
         }
       }
+      // Si se estaba recorriendo una pestaña, se vuelve a ella.
+      if (actividad && contexto.includes('admin')) {
+        await page.click(`#tab-${actividad}`, { timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(300);
+      }
       // Se sigue con el resto del inventario desde la vista recuperada.
-      await page.waitForSelector(`#${vistaActual ?? 'view-kiosco'}:not([inert])`, { timeout: 5000 }).catch(() => {});
+      await page.waitForSelector(`#${esperada}:not([inert])`, { timeout: 5000 }).catch(() => {});
     }
   }
   console.log(`     (${contexto}: ${pulsados}/${total} controles pulsados)`);

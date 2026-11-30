@@ -39,7 +39,10 @@ export function tocaComprobar(lastCheckAt, now, intervalMs = CHECK_INTERVAL_MS) 
 export async function comprobarVersionPublicada({ fetchImpl, baseUrl, ahora = VERSION_LABEL } = {}) {
   const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
   if (!fetchFn) return null;
-  const url = `${baseUrl || ''}version.json`;
+  // Marca de tiempo: evita que el navegador, el service worker o cualquier
+  // caché intermedia devuelvan una versión antigua. El archivo NO está en el
+  // precache (`globIgnores: ['version.json']` en `vite.config.js`).
+  const url = `${baseUrl || ''}version.json?t=${Date.now()}`;
   try {
     const respuesta = await fetchFn(url, { cache: 'no-store', credentials: 'omit' });
     if (!respuesta || !respuesta.ok) return null;

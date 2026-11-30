@@ -1,0 +1,9 @@
+# Codificación del repositorio: SIEMPRE UTF-8 sin BOM.
+#
+# Solo se fija el charset a propósito: NO se fijan `end_of_line`,
+# `indent_style`, `tab_width` ni `insert_final_newline` para no renormalizar
+# los archivos existentes (CRLF/LF conviven ya en el repositorio).
+root = true
+
+[*]
+charset = utf-8

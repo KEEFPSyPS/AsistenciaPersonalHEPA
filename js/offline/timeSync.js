@@ -114,6 +114,48 @@ export function __setLastClockCheck(value) {
  * @param {{fetchImpl?: Function, url?: string, now?: () => number}} [options]
  * @returns {Promise<{blocked: boolean, offsetMs: number|null, source: 'server'|'saved'|'none', message: string, checkedAt?: number}>}
  */
+/** Código interno: el dispositivo ya no está autorizado. */
+export const CODIGO_NO_AUTORIZADO = 'dispositivo-no-autorizado';
+
+/**
+ * Códigos de Firebase Auth que significan «este dispositivo ya no vale».
+ * NO son un fallo de red: la cola local se conserva y el registro se BLOQUEA.
+ */
+export const CODIGOS_NO_AUTORIZADO = Object.freeze([
+  'auth/user-disabled',
+  'auth/user-token-expired',
+  'auth/user-not-found',
+  'auth/invalid-user-token',
+]);
+
+/**
+ * Clasifica el fallo de `getIdTokenResult(true)`.
+ *
+ *  - `red`            → `auth/network-request-failed` u otro error de red:
+ *                       estado «desconocido» (permite registrar y marca local).
+ *  - `no-autorizado`  → el dispositivo ya no está autorizado: BLOQUEA, conserva
+ *                       la cola y muestra el aviso correspondiente.
+ *  - `desconocido`    → cualquier otro error: se trata como red (no se inventa
+ *                       un bloqueo por un fallo que no sabemos interpretar).
+ *
+ * @param {unknown} error
+ * @returns {{tipo: 'red'|'no-autorizado'|'desconocido', codigo: string, mensaje: string}}
+ */
+export function clasificarErrorAuth(error) {
+  const codigo = String(error?.code ?? error?.name ?? '').trim();
+  if (CODIGOS_NO_AUTORIZADO.includes(codigo)) {
+    return {
+      tipo: 'no-autorizado',
+      codigo,
+      mensaje: 'Este dispositivo ya no está autorizado. Contacta al administrador.',
+    };
+  }
+  if (codigo === 'auth/network-request-failed' || codigo === 'auth/timeout' || codigo === 'TimeoutError') {
+    return { tipo: 'red', codigo, mensaje: '' };
+  }
+  return { tipo: 'desconocido', codigo, mensaje: '' };
+}
+
 /** Estados del reloj. */
 export const CLOCK_STATE = Object.freeze({
   /** Hora confiable: se puede registrar. */
@@ -122,6 +164,8 @@ export const CLOCK_STATE = Object.freeze({
   BLOCKED: 'blocked',
   /** No se pudo medir: se permite y el registro se marca solo en este equipo. */
   UNVERIFIED: 'unverified',
+  /** El dispositivo ya no está autorizado: no se registra y se conserva la cola. */
+  NO_AUTORIZADO: 'no-autorizado',
 });
 
 /**
@@ -208,6 +252,15 @@ export function parseIssuedAt(issuedAtTime) {
 export function clockStatus() {
   if (!last) return evaluateClock(null);
   if (last.state === CLOCK_STATE.BLOCKED) return evaluateClock(last.offsetMs);
+  if (last.state === CLOCK_STATE.NO_AUTORIZADO) {
+    return {
+      state: CLOCK_STATE.NO_AUTORIZADO,
+      blocked: true,
+      offsetMs: null,
+      message: last.message,
+      authCode: last.authCode ?? '',
+    };
+  }
   if (last.state === CLOCK_STATE.UNVERIFIED || last.source === 'none') return evaluateClock(null);
   return evaluateClock(last.offsetMs);
 }
@@ -247,8 +300,15 @@ export function createClock({
           const projected = offsetWithAnchor(iat, { nowValue: endNow, monoValue: endMono }, { now: () => endNow, mono: () => endMono });
           return { offsetMs: projected.offsetMs, checkedAt: endNow, source: 'auth', anchor: { nowValue: endNow, monoValue: endMono }, roundTripMs: endNow - startNow };
         }
-      } catch {
-        // Sesion no disponible: se intenta el respaldo.
+      } catch (error) {
+        // 1.0.1: se distingue RED de AUTORIZACIÓN. Si el dispositivo ya no está
+        // autorizado se lanza con un código propio para bloquear el registro
+        // (sin borrar nada); un fallo de red sigue por el respaldo.
+        const clasificacion = clasificarErrorAuth(error);
+        if (clasificacion.tipo === 'no-autorizado') {
+          throw Object.assign(new Error(clasificacion.mensaje), { code: CODIGO_NO_AUTORIZADO, authCode: clasificacion.codigo });
+        }
+        // Sesion no disponible o red: se intenta el respaldo.
       }
     }
     if (typeof dateHeaderProvider === 'function') {
@@ -270,7 +330,28 @@ export function createClock({
 
   return {
     async check() {
-      const measured = estaEnLinea() ? await measure() : null;
+      let measured;
+      try {
+        measured = estaEnLinea() ? await measure() : null;
+      } catch (error) {
+        if (error?.code === CODIGO_NO_AUTORIZADO) {
+          // El dispositivo ya no está autorizado: NO se registra, se conserva
+          // la cola local y el aviso se muestra en el kiosco y en diagnóstico.
+          current = {
+            state: CLOCK_STATE.NO_AUTORIZADO,
+            blocked: true,
+            offsetMs: null,
+            message: error.message,
+            authCode: error.authCode ?? '',
+            source: 'auth',
+            checkedAt: now(),
+            anchor: null,
+          };
+          last = current;
+          return current;
+        }
+        throw error;
+      }
       if (measured) {
         const verdict = evaluateClock(measured.offsetMs);
         current = { ...verdict, source: measured.source, checkedAt: measured.checkedAt, anchor: measured.anchor };

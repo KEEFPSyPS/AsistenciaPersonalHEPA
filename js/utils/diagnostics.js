@@ -110,6 +110,15 @@ export function diagnosticRows({ now = () => Date.now(), clock = null } = {}) {
       value: `${TIME_ZONE} (${describeOffset(localNow)})`,
       hint: 'Configurada en js/config.js. Nunca se usa la zona del dispositivo.',
     },
+    // 1.0.1: estado de la autorización del dispositivo (el aviso también sale
+    // en el kiosco). Un dispositivo revocado NO registra y conserva su cola.
+    ...(clock?.state === 'no-autorizado'
+      ? [{
+        label: 'Dispositivo',
+        value: 'Este dispositivo ya no está autorizado',
+        hint: clock.authCode ? `Contacta al administrador. (${clock.authCode})` : 'Contacta al administrador.',
+      }]
+      : []),
     {
       label: 'Hora del dispositivo',
       value: formatFull(localNow),

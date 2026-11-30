@@ -52,7 +52,7 @@ import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
 import { byId, escapeHtml, setHidden, setText } from './utils/dom.js';
-import { initKiosco, handleVisibilityChange, refreshClockStatus, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
+import { initKiosco, handleVisibilityChange, refreshClockStatus, renderClockWarning, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser, renderLoginState } from './views/login.js';
 import {
   applyFilters,
@@ -97,6 +97,9 @@ import { guardHandler } from './ui/guardedHandler.js';
 import { createDisposer } from './utils/disposer.js';
 import { hasUnsavedFormData, RELOAD_CONFIRM_MESSAGE } from './ui/forms.js';
 import { acquirePrimaryTab, SECONDARY_TAB_MESSAGE } from './pwa/singleTab.js';
+import { configureClock, measureNow, startClockWatch, stopClockWatch } from './offline/clockGuard.js';
+import { copiarTexto, ejecutarPruebaCamara, renderDiagnosticoTecnico, textoDiagnostico } from './ui/diagnosticoPantalla.js';
+import { cspViolations } from './views/kiosco.js';
 import { applyUpdate, retryPendingUpdate } from './pwa/register-sw.js';
 import { initServiceWorker, requestPersistentStorage } from './pwa/register-sw.js';
 import { initInstallPrompt, promptInstall } from './pwa/install.js';
@@ -851,6 +854,18 @@ function initAdminPanel() {
         renderTimezoneDiagnostics();
         renderRecentErrors();
         break;
+      // 1.0.1: abre la cámara SOLO para comprobar. No registra ni guarda nada.
+      case 'probar-camara':
+        await ejecutarPruebaCamara();
+        await renderDiagnosticoTecnico(cspViolations);
+        break;
+      // 1.0.1: copia «Detalles técnicos» (sin datos personales).
+      case 'copiar-detalles': {
+        const texto = await textoDiagnostico(cspViolations);
+        const copiado = await copiarTexto(texto);
+        showToast(copiado ? 'Detalles técnicos copiados.' : 'No se pudo copiar. Selecciona el texto y cópialo a mano.', copiado ? 'success' : 'warning');
+        break;
+      }
       case 'clear-recent-errors':
         // Vacía el registro local de errores (solo afecta a esta pantalla).
         clearRecentErrors();
@@ -1094,6 +1109,12 @@ async function bootstrap() {
   // El detector de conexión vive en el módulo con SDK: se registra en cuanto
   // termina de cargar, sin retrasar el primer render.
   void loadFirebaseModules().then(({ fb }) => {
+    // 1.0.1: la hora del servidor se mide con la sesión de Firebase Auth
+    // (`getIdTokenResult(true)` → `issuedAtTime`) y, si no hay sesión, con la
+    // cabecera `Date`. Se mide al arrancar, al reconectar y cada 15 minutos.
+    configureClock({ getAuth: () => fb.getAuthForClock() });
+    void measureNow().then(() => renderClockWarning());
+    startClockWatch();
     fb.onConnectivityChange(() => {
       renderConnectionStatus();
       // Indicador discreto del historial: los datos vienen de la caché local.
@@ -1101,6 +1122,8 @@ async function bootstrap() {
       if (fb.isOnline()) {
         void syncNow();
         void refreshKioskIndex();
+        // Al reconectar se vuelve a medir la hora (puede haber cambiado).
+        void measureNow().then(() => renderClockWarning());
       }
     });
     renderConnectionStatus();
@@ -1133,6 +1156,9 @@ async function bootstrap() {
     if (estado !== 'visible') return;
     void resumeSyncLoop();
     void retryPendingUpdate();
+    // 1.0.1: al volver a primer plano se re-mide la hora (pudo cambiar o
+    // haberse agotado el término de la medición anterior).
+    void measureNow().then(() => renderClockWarning());
     // Kiosco: limpia, re-mide el reloj y reabre la cámara solo si el sistema
     // cortó la pista. Si la vista visible es el panel, no hace nada.
     void handleVisibilityChange('visible');
@@ -1193,6 +1219,7 @@ async function bootstrap() {
   window.addEventListener('pagehide', () => {
     clearSubscriptions();
     stopSyncLoop();
+    stopClockWatch();
   });
 }
 
