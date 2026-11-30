@@ -15,6 +15,7 @@ import {
   cameraConstraintChain,
   cameraErrorMessage,
   cameraErrorTitle,
+  camerasWithoutLabels,
   chooseCamera,
   detectPlatform,
   isFatalCameraError,
@@ -113,6 +114,42 @@ describe('chooseCamera — teléfono y tablet', () => {
     const result = chooseCamera(noLabels, 'phone', '');
     expect(result.deviceId).toBe('cam-a');
     expect(result.source).toBe('auto');
+  });
+});
+
+describe('camerasWithoutLabels — elección sin y con etiquetas', () => {
+  it('sin permiso concedido (etiquetas vacías o «Cámara N») no se puede confiar en el deviceId', () => {
+    expect(camerasWithoutLabels([
+      { deviceId: 'cam-a', label: 'Cámara 1' },
+      { deviceId: 'cam-b', label: 'Cámara 2' },
+    ])).toBe(true);
+    expect(camerasWithoutLabels([{ deviceId: 'x', label: '' }])).toBe(true);
+  });
+
+  it('con etiquetas reales (permiso concedido) se respeta la preferencia guardada', () => {
+    const conEtiquetas = [
+      { deviceId: 'back-1', label: 'camera2 0, facing back', facingMode: 'environment' },
+      { deviceId: 'front-1', label: 'camera2 1, facing front', facingMode: 'user' },
+    ];
+    expect(camerasWithoutLabels(conEtiquetas)).toBe(false);
+    expect(chooseCamera(conEtiquetas, 'phone', 'back-1')).toMatchObject({ deviceId: 'back-1', source: 'saved' });
+  });
+
+  it('una lista vacía no es «sin etiquetas»: es «sin cámaras»', () => {
+    expect(camerasWithoutLabels([])).toBe(false);
+    expect(camerasWithoutLabels(undefined)).toBe(false);
+    // Sin cámaras, la elección no inventa un deviceId.
+    expect(chooseCamera([], 'phone', '')).toMatchObject({ deviceId: '', reason: 'sin-camaras' });
+  });
+
+  it('la selección sin etiquetas deja la cadena empezando por facingMode', () => {
+    const cameras = [{ deviceId: 'cam-a', label: 'Cámara 1' }];
+    const selection = camerasWithoutLabels(cameras)
+      ? { deviceId: '' }
+      : chooseCamera(cameras, 'phone', '');
+    const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode: 'user' });
+    expect(chain[0]).toEqual({ facingMode: 'user' });
+    expect(chain.some((step) => step.deviceId)).toBe(false);
   });
 });
 

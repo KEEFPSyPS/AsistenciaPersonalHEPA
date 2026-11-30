@@ -43,6 +43,7 @@ import {
   cameraConstraintChain,
   cameraErrorMessage,
   cameraErrorTitle,
+  camerasWithoutLabels,
   chooseCamera,
   clearSavedCameraId,
   detectPlatform,
@@ -393,55 +394,35 @@ async function startScanner() {
   showFace('scan');
   hideCameraError();
   try {
+    // El módulo del escáner se carga aquí; el primer intento de
+    // `abrirCamaraConCascada()` puede empezar antes (ver su JSDoc).
     const { Html5Qrcode } = await import('html5-qrcode');
 
-    // 1) Listar cámaras (pide permiso la primera vez para tener etiquetas).
-    const cameras = await listCameras();
-    // 2) Elegir la cámara de ESTE dispositivo con la lógica pura.
+    // 1) Enumerar SIN pedir permiso: abrir y cerrar un stream de prueba para
+    //    desbloquear etiquetas provoca `NotReadableError` en Android cuando la
+    //    cámara se reabre un instante después (Camera2 HAL). El permiso lo
+    //    pedirá el PROPIO `html5-qrcode.start()` con `facingMode`.
+    const cameras = await listCameras({ requestPermission: false });
+
+    // 2) Elegir la cámara de ESTE dispositivo con la lógica pura. Con etiquetas
+    //    reales (permiso ya concedido) se respeta la preferencia guardada; sin
+    //    etiquetas el `deviceId` no es fiable y manda `facingMode`.
     const saved = getSavedCameraId();
-    const selection = chooseCamera(cameras, detectPlatform(), saved);
+    const selection = camerasWithoutLabels(cameras)
+      ? { deviceId: '', source: 'fallback', reason: 'sin-etiquetas' }
+      : chooseCamera(cameras, detectPlatform(), saved);
     const facingMode = view.backCamera ? 'environment' : 'user';
     const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode });
 
-    // `aspectRatio: 1` NO se usa: `html5-qrcode` lo aplica con
-    // `track.applyConstraints()` DESPUÉS de abrir el stream, muchos teléfonos
-    // Android rechazan el 1:1 y la librería deja el `MediaStream` sin cerrar
-    // (cámara bloqueada para el siguiente intento). El recorte cuadrado
-    // visual ya lo resuelve CSS (`.scanner__frame` + `object-fit: cover`).
-    const config = { fps: 10, qrbox: { width: 250, height: 250 } };
-    const onDecoded = (decodedText) => {
-      void handleScan(decodedText);
-    };
-
-    // 3) Probar los constraints EN CASCADA hasta que uno funcione.
-    //    Siempre se detiene y se libera el intento anterior antes del siguiente.
-    let started = false;
-    let lastError = null;
-    for (const constraint of chain) {
-      try {
-        await stopScanner({ keepFace: true });
-        view.scanner = new Html5Qrcode('qr-reader', { verbose: false });
-        await view.scanner.start(constraint, config, onDecoded);
-        started = true;
-        break;
-      } catch (error) {
-        lastError = error;
-        await stopScanner({ keepFace: true });
-        // `html5-qrcode` rechaza con un `string`, no con un `Error`: hay que
-        // normalizar ANTES de decidir. Un permiso denegado o una cámara
-        // ocupada no se arreglan probando otra configuración.
-        const { name } = parseCameraError(error);
-        if (isFatalCameraError(name)) throw error;
-      }
-    }
-
-    if (!started) throw lastError ?? new Error('NoCameraFound');
+    // 3) Abrir probando los constraints EN CASCADA.
+    await abrirCamaraConCascada(Html5Qrcode, chain);
 
     // Si la preferencia guardada ya no sirve, se limpia sin molestar.
-    if (saved && selection.source !== 'saved' && selection.deviceId !== saved) {
+    if (saved && selection.source === 'saved' && selection.deviceId !== saved) {
       clearSavedCameraId();
     }
 
+    // Ya hay permiso: ahora sí se conocen las etiquetas y la cámara activa.
     await refreshCameraList();
     // 1.0.1 (caso e): si Android corta la pista (pantalla apagada, cambio de
     // app), se avisa y se permite reintentar en cuanto se abre la cámara.
@@ -465,6 +446,46 @@ async function startScanner() {
     }
     showToast(cameraErrorMessage(error), 'warning');
   }
+}
+
+/**
+ * Abre el escáner probando la cadena de constraints hasta que una funcione.
+ *
+ * Cada intento libera el anterior (`stopScanner` detiene las pistas huérfanas y
+ * espera a que Android dé la cámara por libre). La cascada se corta en cuanto
+ * el fallo normalizado es fatal (`isFatalCameraError`): `html5-qrcode` rechaza
+ * con TEXTO, así que sin normalizar antes un permiso denegado se reintentaría
+ * con configuraciones distintas y el error real se perdería.
+ *
+ * No se usa `aspectRatio`: `html5-qrcode` lo aplica con `applyConstraints()`
+ * DESPUÉS de abrir el stream, muchos teléfonos Android rechazan el 1:1 y la
+ * librería deja el `MediaStream` sin cerrar. El recorte cuadrado visual ya lo
+ * resuelve CSS (`.scanner__frame` + `object-fit: cover`).
+ *
+ * @param {new (id: string, config: object) => object} Html5Qrcode
+ * @param {Array<object>} chain resultado de `cameraConstraintChain()`
+ * @param {{fps?: number}} [options]
+ */
+async function abrirCamaraConCascada(Html5Qrcode, chain, { fps = 10 } = {}) {
+  const config = { fps, qrbox: { width: 250, height: 250 } };
+  const onDecoded = (decodedText) => {
+    void handleScan(decodedText);
+  };
+  let lastError = null;
+  for (const constraint of chain) {
+    try {
+      await stopScanner({ keepFace: true });
+      view.scanner = new Html5Qrcode('qr-reader', { verbose: false });
+      await view.scanner.start(constraint, config, onDecoded);
+      return;
+    } catch (error) {
+      lastError = error;
+      await stopScanner({ keepFace: true });
+      const { name } = parseCameraError(error);
+      if (isFatalCameraError(name)) throw error;
+    }
+  }
+  throw lastError ?? new Error('NoCameraFound');
 }
 
 /** Rellena el selector de cámaras del dispositivo. */
@@ -812,6 +833,14 @@ async function selectAction(actionId) {
   if (!ACTIONS[actionId]) return;
   // 1.0.1: la hora se comprueba contra el servidor ANTES de abrir la cámara.
   // Con desfase > 2 min se muestra el mensaje grande y no se sigue.
+  //
+  // Sin `force`: si ya hay una medición válida y reciente
+  // (`CLOCK_RECHECK_MS`) se reutiliza sin red. Bloquear aquí con una petición
+  // consume el gesto del usuario y, en iOS Safari/WebKit, el `getUserMedia`
+  // posterior deja de considerarse dentro de la activación del toque. La regla
+  // de seguridad no se relaja: una medición vieja o inexistente se vuelve a
+  // hacer antes de abrir la cámara, y confirmar (`ensureClockReady({force:true})`)
+  // sigue midiendo siempre.
   const reloj = await ensureClockReady();
   renderClockWarning(reloj);
   if (reloj.blocked || clockAllowsCheck() === false) {

@@ -177,6 +177,21 @@ function looksExternal(label) {
 }
 
 /**
+ * Indica si la lista de cámaras aún NO tiene etiquetas reales.
+ *
+ * Sin permiso concedido, `enumerateDevices()` devuelve entradas con
+ * `label === ''`; `listCameras()` las rellena con «Cámara N». Mientras eso
+ * ocurra no se puede confiar en ningún `deviceId` para elegir cámara.
+ *
+ * @param {Array<{label?: string}>} cameras
+ * @returns {boolean}
+ */
+export function camerasWithoutLabels(cameras) {
+  if (!Array.isArray(cameras) || cameras.length === 0) return false;
+  return cameras.every((camera) => !camera?.label || /^Cámara \d+$/.test(camera.label));
+}
+
+/**
  * Elige la cámara que debe usarse en este dispositivo.
  *
  * Orden de decisión:
