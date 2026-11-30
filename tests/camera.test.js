@@ -281,10 +281,37 @@ describe('detectPlatform', () => {
 });
 
 describe('cameraConstraintChain', () => {
-  it('con preferencia empieza por la cara pedida y termina en deviceId exacto', () => {
+  it('CON deviceId: va PRIMERO (respeta selector y preferencia) y luego las caras', () => {
     const chain = cameraConstraintChain({ deviceId: 'abc', facingMode: 'user' });
-    expect(chain[0]).toEqual({ facingMode: 'user' });
-    expect(chain[chain.length - 1]).toEqual({ deviceId: { exact: 'abc' } });
+    expect(chain).toEqual([
+      { deviceId: { exact: 'abc' } },
+      { facingMode: 'user' },
+      { facingMode: 'environment' },
+    ]);
+  });
+
+  it('CON deviceId y «Voltear»: deviceId primero y la trasera como respaldo', () => {
+    const chain = cameraConstraintChain({ deviceId: 'abc', facingMode: 'environment' });
+    expect(chain).toEqual([
+      { deviceId: { exact: 'abc' } },
+      { facingMode: 'environment' },
+      { facingMode: 'user' },
+    ]);
+  });
+
+  it('SIN deviceId (primer uso): empieza por la cara pedida y su alternativa', () => {
+    expect(cameraConstraintChain({ deviceId: '', facingMode: 'environment' })).toEqual([
+      { facingMode: 'environment' },
+      { facingMode: 'user' },
+    ]);
+    expect(cameraConstraintChain({ facingMode: 'user' })).toEqual([
+      { facingMode: 'user' },
+      { facingMode: 'environment' },
+    ]);
+    expect(cameraConstraintChain()).toEqual([
+      { facingMode: 'user' },
+      { facingMode: 'environment' },
+    ]);
   });
 
   it('sin preferencia empieza por facingMode', () => {

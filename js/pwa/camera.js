@@ -644,12 +644,17 @@ export function calcularQrbox(viewfinderWidth, viewfinderHeight) {
  * `facingMode` dos veces.
  *
  * Orden:
- *   1. `facingMode` preferido (`environment` si el usuario pulsó «Voltear»,
- *      `user` en caso contrario). Va PRIMERO porque es lo único que puede
- *      pedir el permiso en un único `getUserMedia`: con etiquetas aún
- *      bloqueadas, un `deviceId` exacto abre la cámara equivocada.
- *   2. El otro `facingMode` (frontal ↔ trasera) como respaldo.
- *   3. `deviceId` exacto elegido (preferencia guardada o cámara integrada).
+ *   1. `deviceId` exacto, SI viene informado. `startScanner()` solo lo manda
+ *      cuando ya hay etiquetas reales (permiso concedido) o preferencia
+ *      guardada, y entonces es la cámara elegida en `#camera-select` /
+ *      `chooseCamera()`: va PRIMERO o `facingMode` abriría otra cámara y el
+ *      `deviceId` nunca se alcanzaría (se ignoraban el selector y el filtrado
+ *      de sensores auxiliares).
+ *   2. `facingMode` preferido (`environment` si el usuario pulsó «Voltear»,
+ *      `user` en caso contrario). Es lo único que puede pedir el permiso en un
+ *      único `getUserMedia` cuando aún no hay etiquetas: por eso abre la
+ *      cadena en el primer uso.
+ *   3. El otro `facingMode` (frontal ↔ trasera) como respaldo.
  *
  * @param {{deviceId?: string, facingMode?: string}} preferences
  * @returns {Array<{facingMode?: string, deviceId?: {exact: string}}>}
@@ -657,10 +662,9 @@ export function calcularQrbox(viewfinderWidth, viewfinderHeight) {
 export function cameraConstraintChain(preferences = {}) {
   const preferred = preferences.facingMode === 'environment' ? 'environment' : 'user';
   const alternative = preferred === 'environment' ? 'user' : 'environment';
-  const chain = [{ facingMode: preferred }, { facingMode: alternative }];
-  // El `deviceId` va al final: solo tiene sentido cuando ya se conocen
-  // etiquetas reales (permiso concedido) y las dos caras fallaron.
+  const chain = [];
   if (preferences.deviceId) chain.push({ deviceId: { exact: preferences.deviceId } });
+  chain.push({ facingMode: preferred }, { facingMode: alternative });
   return chain;
 }
 
