@@ -40,6 +40,7 @@ import {
 import { ensureClockReady, measureNow } from '../offline/clockGuard.js';
 import {
   CAMERA_ERRORS,
+  calcularQrbox,
   cameraConstraintChain,
   cameraErrorMessage,
   cameraErrorTitle,
@@ -80,6 +81,12 @@ const view = {
  * Solo guarda directiva + ORIGEN de la URI (nunca rutas ni datos).
  */
 export const cspViolations = createCspViolations();
+
+/**
+ * Reapertura de cámara tras volver de segundo plano (la registra el kiosco).
+ * @type {(() => void)|null}
+ */
+let reabrirTrasSegundoPlano = null;
 
 /* ------------------------------- Render base ------------------------------- */
 
@@ -304,12 +311,81 @@ function scheduleIdleReset() {
  * - Reanuda la cuenta de inactividad y la comprobación de reloj.
  * - Limpia el kiosco: si la pantalla estuvo apagada con un código tecleado o
  *   un nombre en pantalla, nadie debe encontrarlo así al volver.
+ *
+ * ESTE es el ÚNICO punto que atiende `visibilitychange`; el kiosco no tiene un
+ * segundo listener. Antes había dos (`main.js` y `kiosco.js`) que competían: al
+ * volver de segundo plano uno reiniciaba el kiosco mientras el otro reabría la
+ * cámara, y la pantalla de escaneo se cerraba sola (o se abría dos veces).
+ *
+ * @returns {Promise<{reabrirCamara: boolean}>} indica si el escáner estaba
+ *   abierto y su pista de vídeo ya no está en marcha (el llamador decide si
+ *   reabrir la cámara).
  */
 export async function resumeFromBackground() {
+  // Se captura ANTES de reiniciar: `resetKiosco()` siempre vuelve a `actions`.
+  const reabrirCamara = view.face === 'scan' && !pistaCamaraViva();
   await refreshClockStatus();
   scheduleClockCheck();
   await resetKiosco();
   scheduleIdleReset();
+  return { reabrirCamara };
+}
+
+/** ¿Sigue en marcha la pista de vídeo del escáner? */
+function pistaCamaraViva() {
+  const video = byId('qr-reader')?.querySelector('video');
+  const pista = video?.srcObject?.getVideoTracks?.()[0];
+  return Boolean(pista && pista.readyState === 'live');
+}
+
+/**
+ * Registro de la reapertura de cámara tras volver de segundo plano.
+ *
+ * Se guarda una función que `main.js` invoca desde su ÚNICO listener de
+ * `visibilitychange` cuando `resumeFromBackground()` detecta que el escáner
+ * estaba abierto y la pista murió. Así no hay dos listeners compitiendo.
+ * Solo se registra mientras el kiosco es la vista visible.
+ *
+ * @param {(() => void)|null} callback
+ */
+export function onReabrirCamaraTrasSegundoPlano(callback) {
+  reabrirTrasSegundoPlano = typeof callback === 'function' ? callback : null;
+}
+
+/** ¿La vista del kiosco está en pantalla? (evita reabrir la cámara en el panel). */
+function kioscoVisible() {
+  if (typeof document === 'undefined') return false;
+  const vista = document.getElementById('view-kiosco');
+  return Boolean(vista) && !vista.hasAttribute('hidden') && !vista.hasAttribute('inert');
+}
+
+/**
+ * Punto de entrada ÚNICO de `visibilitychange` (lo llama `main.js`).
+ *
+ * - `hidden`: privacidad A-017 y liberación del hardware (se detiene la
+ *   cámara y se limpia cualquier código/persona en pantalla).
+ * - `visible`: se reanuda la cuenta de inactividad y el reloj; si el escáner
+ *   estaba abierto y el sistema cortó la pista, se vuelve a abrir la cámara.
+ *
+ * Nunca se reabre con el documento aún oculto: el hardware fallaría con
+ * `NotReadableError` y el aviso de error taparía la pantalla de escaneo.
+ *
+ * @param {'visible'|'hidden'|string} estado `document.visibilityState`
+ */
+export async function handleVisibilityChange(estado = 'visible') {
+  if (estado !== 'visible') {
+    // En segundo plano no hay que vigilar el reloj ni dejar datos en pantalla.
+    clearTimeout(view.timers.clock);
+    await resetKiosco();
+    return;
+  }
+  if (!kioscoVisible()) return;
+  scheduleIdleReset();
+  void refreshClockStatus();
+  const { reabrirCamara } = await resumeFromBackground();
+  if (!reabrirCamara) return;
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  reabrirTrasSegundoPlano?.();
 }
 
 
@@ -467,7 +543,7 @@ async function startScanner() {
  * @param {{fps?: number}} [options]
  */
 async function abrirCamaraConCascada(Html5Qrcode, chain, { fps = 10 } = {}) {
-  const config = { fps, qrbox: { width: 250, height: 250 } };
+  const config = { fps, qrbox: calcularQrbox };
   const onDecoded = (decodedText) => {
     void handleScan(decodedText);
   };
@@ -1072,21 +1148,15 @@ export function initKiosco(handlers = {}) {
   // 1.0.1: registro de violaciones de la CSP REAL (directiva + origen).
   cspViolations.inicio();
 
-  // A-017: al volver del segundo plano se limpia el kiosco y se reanuda la
-  // sincronización de lo que se haya registrado con la pantalla apagada.
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      scheduleIdleReset();
-      void refreshClockStatus();
-      // 1.0.1 (caso e): si la persona seguía en el escáner y Android cortó la
-      // pista de vídeo, se reabre sola. Si estaba registrando en otra cara, no
-      // se toca nada.
-      if (view.face === 'scan') void reabrirCamaraTrasSegundoPlano();
-    } else {
-      // En segundo plano no hay que vigilar el reloj ni dejar datos en pantalla.
-      clearTimeout(view.timers.clock);
-      void resetKiosco();
-    }
+  // A-017: el `visibilitychange` del kiosco lo atiende SOLO `main.js`
+  // (`handleVisibilityChange`), para que no haya dos listeners reabriendo y
+  // cerrando la cámara a la vez. Aquí solo se registra la reapertura: al
+  // volver a primer plano con el escáner abierto, `main.js` limpia el kiosco y,
+  // si la pista de vídeo murió, se vuelve a abrir la cámara por el mismo camino
+  // que «Reintentar».
+  onReabrirCamaraTrasSegundoPlano(() => {
+    if (view.face !== 'scan') return;
+    void reabrirCamaraTrasSegundoPlano();
   });
 }
 

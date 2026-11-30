@@ -52,7 +52,7 @@ import { showToast } from './ui/toast.js';
 import { showView, VIEWS, onViewChange } from './ui/views.js';
 import { confirmAction, initConfirm } from './ui/confirm.js';
 import { byId, escapeHtml, setHidden, setText } from './utils/dom.js';
-import { initKiosco, refreshClockStatus, renderConnectionStatus, renderDeviceState, resetKiosco, resumeFromBackground, showUpdateBanner } from './views/kiosco.js';
+import { initKiosco, handleVisibilityChange, refreshClockStatus, renderConnectionStatus, renderDeviceState, showUpdateBanner } from './views/kiosco.js';
 import { initLogin, renderAdminUser, renderLoginState } from './views/login.js';
 import {
   applyFilters,
@@ -1116,16 +1116,26 @@ async function bootstrap() {
   /* ------------------ Segundo plano (A-017) y foco del kiosco ------------------ */
   // Con la pestaña en segundo plano se pausa el ciclo de sincronización, se
   // detiene el kiosco y, al volver, se reanuda todo y se reintenta el envío.
+  //
+  // ÚNICO listener de `visibilitychange`: el kiosco, la privacidad A-017 y la
+  // reapertura de la cámara se deciden en `handleVisibilityChange()` (antes
+  // había un segundo listener en el kiosco y ambos competían: uno reiniciaba
+  // la pantalla mientras el otro reabría la cámara). No relaja nada: al
+  // ocultar se limpia la pantalla y se detiene la cámara.
   const { pauseSyncLoop, resumeSyncLoop } = await import('./offline/sync.js');
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
+    const estado = document.visibilityState;
+    if (estado === 'hidden') {
       pauseSyncLoop();
-      void resetKiosco();
-    } else {
-      void resumeSyncLoop();
-      void resumeFromBackground();
-      void retryPendingUpdate();
+      void handleVisibilityChange('hidden');
+      return;
     }
+    if (estado !== 'visible') return;
+    void resumeSyncLoop();
+    void retryPendingUpdate();
+    // Kiosco: limpia, re-mide el reloj y reabre la cámara solo si el sistema
+    // cortó la pista. Si la vista visible es el panel, no hace nada.
+    void handleVisibilityChange('visible');
   });
 
   /* ------------------------- Una sola pestaña (A-005) ------------------------- */

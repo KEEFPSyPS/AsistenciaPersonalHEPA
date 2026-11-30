@@ -597,6 +597,39 @@ export function detectPlatform(hints = {}) {
   return width >= 768 ? 'tablet' : 'phone';
 }
 
+/** Lado mínimo y máximo del recuadro del QR (px de CSS). */
+export const QRBOX_MIN_PX = 50;
+export const QRBOX_MAX_PX = 300;
+
+/**
+ * Recuadro del QR proporcional al visor (función de `qrbox` de html5-qrcode).
+ *
+ * Un valor fijo (`250`) desborda `.scanner__frame` en teléfonos de 320–360 px
+ * y en horizontal, donde el marco mide ~`45dvh`/`52dvh` (menos de 250 px): el
+ * recuadro salía fuera del vídeo y el QR real podía quedar bajo la sombra.
+ * Se usa el 70 % del lado MENOR, con el mínimo de la librería (50 px) y un
+ * máximo sensato para tablets.
+ *
+ * @param {number} viewfinderWidth
+ * @param {number} viewfinderHeight
+ * @returns {{width: number, height: number}}
+ */
+export function calcularQrbox(viewfinderWidth, viewfinderHeight) {
+  const ancho = Number(viewfinderWidth);
+  const alto = Number(viewfinderHeight);
+  // `Number(undefined)` es `NaN`: el lado ausente cae al máximo, que se acota
+  // después con el mínimo de la librería. Con ambos lados conocidos manda el
+  // MENOR (en horizontal el alto es lo que aprieta).
+  const anchoValido = Number.isFinite(ancho) && ancho > 0 ? ancho : Infinity;
+  const altoValido = Number.isFinite(alto) && alto > 0 ? alto : Infinity;
+  const ladoMenor = Math.min(anchoValido, altoValido);
+  const lado = Math.round(Math.min(
+    QRBOX_MAX_PX,
+    Math.max(QRBOX_MIN_PX, (Number.isFinite(ladoMenor) ? ladoMenor : QRBOX_MAX_PX) * 0.7),
+  ));
+  return { width: lado, height: lado };
+}
+
 /**
  * Configuraciones de cámara EN CASCADA para `html5-qrcode`.
  *
