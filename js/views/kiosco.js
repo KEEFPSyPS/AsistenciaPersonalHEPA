@@ -277,6 +277,12 @@ function scheduleClockCheck() {
 
 /**
  * Reinicia el kiosco a su estado inicial (privacidad: sin código en pantalla).
+ *
+ * Con `keepAction: true` el check elegido queda resaltado al volver a la
+ * pantalla de acciones (Cancelar), pero SIN tomar la cara del escáner como si
+ * siguiera abierta: `view.face` vuelve a `'actions'`, que es lo que
+ * `selectAction()` mira para decidir si un toque debe abrir la cámara.
+ *
  * @param {{keepAction?: boolean}} options
  */
 export async function resetKiosco({ keepAction = false } = {}) {
@@ -932,7 +938,17 @@ function vibrate(pattern) {
 
 /* -------------------------------- Arranque -------------------------------- */
 
-/** Selecciona un check y abre el escáner. */
+/**
+ * Selecciona un check y abre el escáner.
+ *
+ * Con la pantalla de acciones a la vista, pulsar un check SIEMPRE lo selecciona
+ * y abre la cámara, aunque `view.action` siguiera asignada desde antes (al
+ * cancelar el escáner se conserva el resaltado con `resetKiosco({keepAction})`
+ * y `view.face` vuelve a `'actions'`). Antes, volver a tocar el MISMO check
+ * tras cancelar llamaba a `resetKiosco()` y DESELECCIONABA en lugar de abrir la
+ * cámara: era la causa de que la cámara no volviera a arrancar tras «Cancelar».
+ * Solo se alterna (se cancela) si ya hay una cara activa distinta de `actions`.
+ */
 async function selectAction(actionId) {
   if (!ACTIONS[actionId]) return;
   // 1.0.1: la hora se comprueba contra el servidor ANTES de abrir la cámara.
@@ -952,7 +968,9 @@ async function selectAction(actionId) {
     vibrate([80, 40, 80]);
     return;
   }
-  if (view.action === actionId) {
+  // Alternar/cancelar solo con una cara activa: en `actions` el toque siempre
+  // abre la cámara, también si el check ya estaba resaltado.
+  if (view.face !== 'actions' && view.action === actionId) {
     await resetKiosco();
     return;
   }
