@@ -18,8 +18,12 @@ import {
   camerasWithoutLabels,
   chooseCamera,
   detectPlatform,
+  isAuxiliaryCameraLabel,
+  isBackCameraLabel,
   isFatalCameraError,
+  isFrontCameraLabel,
   parseCameraError,
+  pickCameraByFacing,
   stopVideoTracksIn,
   waitForCameraRelease,
 } from '../js/pwa/camera.js';
@@ -150,6 +154,86 @@ describe('camerasWithoutLabels — elección sin y con etiquetas', () => {
     const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode: 'user' });
     expect(chain[0]).toEqual({ facingMode: 'user' });
     expect(chain.some((step) => step.deviceId)).toBe(false);
+  });
+});
+
+describe('«Voltear» — la cara pedida manda en móvil', () => {
+  /** Teléfono real: frontal, trasera principal y un sensor macro auxiliar. */
+  const TELEFONO_TRIPLE = [
+    { deviceId: 'front-1', label: 'camera2 1, facing front' },
+    { deviceId: 'macro-1', label: 'camera2 3, facing back, macro' },
+    { deviceId: 'back-0', label: 'camera2 0, facing back' },
+  ];
+
+  it('sin «Voltear» elige la frontal', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', '');
+    expect(result.deviceId).toBe('front-1');
+    expect(result.reason).toBe('frontal');
+  });
+
+  it('con «Voltear» elige la trasera PRINCIPAL y no la macro', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', '', { preferredFacing: 'environment' });
+    expect(result.deviceId).toBe('back-0');
+    expect(result.deviceId).not.toBe('macro-1');
+    expect(result.reason).toBe('trasera');
+  });
+
+  it('«Voltear» funciona también en tablet', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'tablet', '', { preferredFacing: 'environment' });
+    expect(result.deviceId).toBe('back-0');
+  });
+
+  it('si no hay cámara trasera, «Voltear» no deja la pantalla sin imagen', () => {
+    const soloFrontal = [{ deviceId: 'front-1', label: 'Front Camera' }];
+    const result = chooseCamera(soloFrontal, 'phone', '', { preferredFacing: 'environment' });
+    expect(result.deviceId).toBe('front-1');
+  });
+
+  it('la preferencia guardada sigue ganando a la cara pedida', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', 'macro-1', { preferredFacing: 'environment' });
+    // Si el usuario eligió expresamente esa cámara en el selector, se respeta.
+    expect(result).toMatchObject({ deviceId: 'macro-1', source: 'saved' });
+  });
+
+  it('en PC la cara pedida no altera la elección de cámara integrada', () => {
+    const result = chooseCamera(DESKTOP_DEVICES, 'desktop', '', { preferredFacing: 'environment' });
+    expect(result.deviceId).toBe('int-1');
+    expect(result.reason).toBe('integrada');
+  });
+});
+
+describe('etiquetas de cara y sensores auxiliares (español e inglés)', () => {
+  it('reconoce las cámaras traseras en ambos idiomas', () => {
+    ['Cámara trasera', 'Cámara posterior', 'camera2 0, facing back', 'environment']
+      .forEach((label) => expect(isBackCameraLabel(label)).toBe(true));
+  });
+
+  it('reconoce las frontales en ambos idiomas', () => {
+    ['Cámara frontal', 'Cámara delantera', 'FaceTime HD Camera', 'camera2 1, facing front', 'user']
+      .forEach((label) => expect(isFrontCameraLabel(label)).toBe(true));
+  });
+
+  it('identifica los sensores auxiliares que no deben ganar', () => {
+    ['camera2 3, macro', 'Depth Camera', 'IR Camera', 'TrueDepth', 'Monochrome sensor']
+      .forEach((label) => expect(isAuxiliaryCameraLabel(label)).toBe(true));
+    ['Cámara trasera', 'Front Camera', 'Integrated Webcam']
+      .forEach((label) => expect(isAuxiliaryCameraLabel(label)).toBe(false));
+  });
+
+  it('pickCameraByFacing devuelve null cuando solo hay auxiliares', () => {
+    const soloAuxiliares = [
+      { deviceId: 'depth-1', label: 'Depth Camera' },
+      { deviceId: 'macro-1', label: 'Macro Camera' },
+    ];
+    expect(pickCameraByFacing(soloAuxiliares, 'environment')).toBeNull();
+  });
+
+  it('pickCameraByFacing usa facingMode declarado si la etiqueta no dice la cara', () => {
+    const porFacing = pickCameraByFacing([
+      { deviceId: 'cam-1', label: 'camera 0', facingMode: 'environment' },
+      { deviceId: 'cam-2', label: 'camera 1', facingMode: 'user' },
+    ], 'environment');
+    expect(porFacing).toMatchObject({ deviceId: 'cam-1', reason: 'trasera-por-facingMode' });
   });
 });
 

@@ -408,11 +408,11 @@ async function startScanner() {
     //    reales (permiso ya concedido) se respeta la preferencia guardada; sin
     //    etiquetas el `deviceId` no es fiable y manda `facingMode`.
     const saved = getSavedCameraId();
+    const facingPreferida = view.backCamera ? 'environment' : 'user';
     const selection = camerasWithoutLabels(cameras)
       ? { deviceId: '', source: 'fallback', reason: 'sin-etiquetas' }
-      : chooseCamera(cameras, detectPlatform(), saved);
-    const facingMode = view.backCamera ? 'environment' : 'user';
-    const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode });
+      : chooseCamera(cameras, detectPlatform(), saved, { preferredFacing: facingPreferida });
+    const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode: facingPreferida });
 
     // 3) Abrir probando los constraints EN CASCADA.
     await abrirCamaraConCascada(Html5Qrcode, chain);
@@ -488,24 +488,52 @@ async function abrirCamaraConCascada(Html5Qrcode, chain, { fps = 10 } = {}) {
   throw lastError ?? new Error('NoCameraFound');
 }
 
-/** Rellena el selector de cámaras del dispositivo. */
-async function refreshCameraList() {
+/**
+ * Rellena el selector de cámaras del dispositivo.
+ *
+ * Con DOS o más cámaras se muestra el contenedor `<label id="camera-picker">`
+ * (no solo el `<select>`: el `hidden` del `<label>` lo ocultaba todo) y se
+ * marca como seleccionada la cámara que está REALMENTE en marcha
+ * (`getRunningTrackSettings().deviceId`, si la plataforma lo expone), no la
+ * etiqueta del `localStorage`.
+ *
+ * @param {{captureRunning?: boolean}} [options] `captureRunning: false` no
+ *   toca el escáner en marcha (se usa al pulsar «Voltear»).
+ */
+export async function refreshCameraList({ captureRunning = true } = {}) {
   const select = byId('camera-select');
+  const picker = byId('camera-picker');
   if (!select) return;
   const cameras = await listCameras({ requestPermission: false });
-  if (cameras.length < 2) {
+  if (cameras.length < 2 || camerasWithoutLabels(cameras)) {
     setHidden(select, true);
+    if (picker) setHidden(picker, true);
     return;
   }
   const saved = getSavedCameraId();
-  const current = saved || chooseCamera(cameras, detectPlatform(), saved).deviceId;
+  let activa = '';
+  if (captureRunning) {
+    try {
+      activa = view.scanner?.getRunningTrackSettings?.()?.deviceId ?? '';
+    } catch {
+      // El escáner puede haberse cerrado entre el `await` y esta lectura.
+      activa = '';
+    }
+  }
+  const current = activa
+    || saved
+    || chooseCamera(cameras, detectPlatform(), saved, {
+      preferredFacing: view.backCamera ? 'environment' : 'user',
+    }).deviceId;
   select.innerHTML = cameras
     .map((camera) => {
       const label = escapeHtml(camera.label);
       return `<option value="${escapeHtml(camera.deviceId)}" ${camera.deviceId === current ? 'selected' : ''}>${label}</option>`;
     })
     .join('');
+  select.value = current;
   setHidden(select, false);
+  if (picker) setHidden(picker, false);
 }
 
 /** Procesa el código leído por la cámara. */
@@ -965,6 +993,9 @@ export function initKiosco(handlers = {}) {
     if (deviceId) saveCameraId(deviceId);
     else clearSavedCameraId();
     showToast('Cámara actualizada', 'success');
+    // La preferencia guardada manda sobre «Voltear»: si el usuario eligió una
+    // cámara concreta, el botón de alternar vuelve a la elección automática.
+    view.backCamera = false;
     await stopScanner({ keepFace: true });
     await startScanner();
   });
@@ -979,12 +1010,20 @@ export function initKiosco(handlers = {}) {
   });
 
   // Botón para alternar frontal ↔ trasera (solo tiene efecto en móviles).
+  //
+  // `view.backCamera` lo respeta `startScanner()` al elegir cámara
+  // (`chooseCamera({ preferredFacing })`) y la cadena empieza por esa cara. Si
+  // aun así no hay cámara trasera, la cascada cae en la frontal en vez de
+  // quedarse sin imagen.
   root.querySelector('[data-action="camera-flip"]')?.addEventListener('click', async () => {
     view.backCamera = !view.backCamera;
     clearSavedCameraId();
-    showToast(view.backCamera ? 'Cámara trasera' : 'Cámara frontal', 'info');
+    const nombreCara = view.backCamera ? 'Cámara trasera' : 'Cámara frontal';
+    showToast(nombreCara, 'info');
     await stopScanner({ keepFace: true });
     await startScanner();
+    // El selector debe seguir reflejando la cámara que acaba de arrancar.
+    await refreshCameraList();
   });
 
   // Si se conecta o desconecta una cámara, se refresca la lista del selector.

@@ -192,6 +192,100 @@ export function camerasWithoutLabels(cameras) {
 }
 
 /**
+ * Indica si una etiqueta corresponde a una cámara CONTRAPLANO (trasera).
+ * Español e inglés, tal como las nombran Android/iOS/Windows.
+ * @param {string} label
+ * @returns {boolean}
+ */
+export function isBackCameraLabel(label) {
+  const text = String(label ?? '').toLowerCase();
+  return /trasera|posterior|back|rear|environment|contrap|wide|wide\s*angle|ultra\s*wide/.test(text);
+}
+
+/**
+ * Indica si una etiqueta corresponde a una cámara FRONTAL (delantera).
+ * @param {string} label
+ * @returns {boolean}
+ */
+export function isFrontCameraLabel(label) {
+  const text = String(label ?? '').toLowerCase();
+  return /frontal|delantera|front|facetime|user|selfie/.test(text);
+}
+
+/**
+ * Sensores AUXILIARES que NO deben ganar a la cámara principal.
+ *
+ * Android expone a veces la cámara macro, de profundidad (depth),
+ * infrarrojos (IR), de la pantalla, de autofoco triple o un blanco y negro
+ * como entradas `videoinput` adicionales. Abrirlas con `facingMode` da una
+ * imagen inservible para leer un QR.
+ */
+export const AUXILIARY_CAMERA_HINTS = Object.freeze([
+  'macro', 'depth', 'ir ', 'infrared', 'true depth', 'truedepth',
+  'screen', 'display stream', 'virtual', 'stereo', 'mono', 'bw camera',
+  'monochrome', 'tof', 'structured light', 'aux', 'secondary',
+]);
+
+/**
+ * ¿Es un sensor auxiliar (macro/depth/IR…) en lugar de la cámara principal?
+ * @param {string} label
+ * @returns {boolean}
+ */
+export function isAuxiliaryCameraLabel(label) {
+  const text = String(label ?? '').toLowerCase();
+  return AUXILIARY_CAMERA_HINTS.some((hint) => text.includes(hint));
+}
+
+/**
+ * Elige, de una lista, la cámara de la cara pedida.
+ *
+ * Prioridad: etiqueta de la cara concreta y principal > `facingMode`
+ * declarado > primera que no sea auxiliar ni externa. Nunca elige un sensor
+ * auxiliar si hay alternativa.
+ *
+ * @param {Array<{deviceId: string, label?: string, facingMode?: string}>} list
+ * @param {'user'|'environment'} facing
+ * @param {boolean} isMobile
+ * @returns {{deviceId: string, label: string, source: 'auto', reason: string}|null}
+ */
+export function pickCameraByFacing(list, facing, isMobile = true) {
+  const candidatas = (Array.isArray(list) ? list : [])
+    .filter((device) => device && device.deviceId)
+    .filter((device) => !looksExternal(device.label))
+    .filter((device) => !isAuxiliaryCameraLabel(device.label));
+  if (candidatas.length === 0) return null;
+
+  const coincideEtiqueta = facing === 'environment' ? isBackCameraLabel : isFrontCameraLabel;
+  const porEtiqueta = candidatas.find((device) => coincideEtiqueta(device.label));
+  if (porEtiqueta) {
+    return {
+      deviceId: porEtiqueta.deviceId,
+      label: porEtiqueta.label || (facing === 'environment' ? 'Cámara trasera' : 'Cámara frontal'),
+      source: 'auto',
+      reason: facing === 'environment' ? 'trasera' : 'frontal',
+    };
+  }
+  const porFacingMode = candidatas.find((device) => device.facingMode === facing);
+  if (porFacingMode) {
+    return {
+      deviceId: porFacingMode.deviceId,
+      label: porFacingMode.label || (facing === 'environment' ? 'Cámara trasera' : 'Cámara frontal'),
+      source: 'auto',
+      reason: facing === 'environment' ? 'trasera-por-facingMode' : 'frontal-por-facingMode',
+    };
+  }
+  // Último recurso: en móvil, la primera válida (sirve más un QR legible que
+  // un mensaje de error).
+  if (!isMobile) return null;
+  return {
+    deviceId: candidatas[0].deviceId,
+    label: candidatas[0].label || 'Cámara',
+    source: 'auto',
+    reason: 'primera-no-externa',
+  };
+}
+
+/**
  * Elige la cámara que debe usarse en este dispositivo.
  *
  * Orden de decisión:
@@ -199,8 +293,8 @@ export function camerasWithoutLabels(cameras) {
  *      Si ya no existe (ids que cambian al borrar datos o al desconectar un USB)
  *      se ignora sin error y se pasa a la elección automática.
  *   2. Elección automática:
- *      · teléfono/tablet → la de facingMode `user` (frontal) si se reconoce;
- *        si no se puede distinguir, la primera que no sea virtual/externa.
+ *      · teléfono/tablet → `preferredFacing` si se indica (lo usa «Voltear»),
+ *        y si no, la frontal (`user`); nunca un sensor auxiliar.
  *      · PC → una cámara integrada (por etiqueta); si no hay, la primera que
  *        no sea virtual/externa; si todas lo son, la predeterminada del sistema.
  *   3. Si no hay ninguna cámara, `deviceId` vacío y el navegador decide.
@@ -208,9 +302,10 @@ export function camerasWithoutLabels(cameras) {
  * @param {Array<{deviceId: string, label?: string, facingMode?: string}>} devices
  * @param {'phone'|'tablet'|'desktop'} platform
  * @param {string} savedDeviceId
+ * @param {{preferredFacing?: 'user'|'environment'}} [options]
  * @returns {{deviceId: string, label: string, source: 'saved'|'auto'|'fallback', reason: string}}
  */
-export function chooseCamera(devices, platform, savedDeviceId = '') {
+export function chooseCamera(devices, platform, savedDeviceId = '', { preferredFacing = '' } = {}) {
   const list = Array.isArray(devices) ? devices.filter((item) => item && item.deviceId) : [];
 
   if (list.length === 0) {
@@ -231,22 +326,20 @@ export function chooseCamera(devices, platform, savedDeviceId = '') {
     // La guardada ya no existe: se ignora sin mostrar error.
   }
 
-  /** Candidatas que no son virtuales ni externas. */
-  const notExternal = list.filter((device) => !looksExternal(device.label));
+  /** Candidatas que no son virtuales ni externas ni sensores auxiliares. */
+  const notExternal = list
+    .filter((device) => !looksExternal(device.label))
+    .filter((device) => !isAuxiliaryCameraLabel(device.label));
   const isMobile = platform === 'phone' || platform === 'tablet';
 
-  // 2a) Móvil: cámara frontal por etiqueta o por facingMode declarado.
+  // 2a) Móvil: la cara pedida («Voltear») y, si no, la frontal. La etiqueta
+  //     («trasera/postrera/back/rear» vs «frontal/delantera/front») y el
+  //     `facingMode` se reconocen en español e inglés; los sensores auxiliares
+  //     (macro/depth/IR) nunca ganan a la cámara principal.
   if (isMobile) {
-    const front = notExternal.find((device) => device.facingMode === 'user')
-      || notExternal.find((device) => looksIntegrated(device.label));
-    if (front) {
-      return {
-        deviceId: front.deviceId,
-        label: front.label || 'Cámara frontal',
-        source: 'auto',
-        reason: 'frontal',
-      };
-    }
+    const facing = preferredFacing === 'environment' ? 'environment' : 'user';
+    const elegida = pickCameraByFacing(notExternal, facing, true);
+    if (elegida) return elegida;
   } else {
     // 2b) PC: cámara integrada por etiqueta.
     const integrated = notExternal.find((device) => looksIntegrated(device.label));
@@ -382,9 +475,10 @@ export async function listCameras({ requestPermission = true, allowPermissionPro
       .map((device, index) => ({
         deviceId: device.deviceId,
         label: device.label || `Cámara ${index + 1}`,
-        // `facingMode` no está en enumerateDevices; se deduce de la etiqueta.
-        facingMode: /front|frontal|facetime|user/i.test(device.label) ? 'user'
-          : /back|rear|trasera|environment/i.test(device.label) ? 'environment' : '',
+        // `facingMode` no está en enumerateDevices; se deduce de la etiqueta
+        // (español e inglés, como la nombran Android/iOS/Windows).
+        facingMode: isFrontCameraLabel(device.label) ? 'user'
+          : isBackCameraLabel(device.label) ? 'environment' : '',
       }));
   };
 
