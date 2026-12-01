@@ -4,7 +4,9 @@
  * Comprueba, con el build real servido desde `dist-emu`:
  *  - las CUATRO acciones (Entrada, A Comer, Regreso, Salida) abren la cámara,
  *    también en pantalla pequeña en horizontal (`800×360`);
- *  - «Voltear» y el selector de cámaras funcionan con varias cámaras;
+ *  - la cámara abre SOLA según la plataforma (teléfono → trasera; tablet y PC →
+ *    frontal/integrada, con respaldo automático) y NO existe botón «Voltear»;
+ *    se comprueba en teléfono, tablet (`800×1280`) y escritorio;
  *  - los errores SIMULADOS de `getUserMedia` dentro de `html5-qrcode`
  *    (`NotAllowedError`, `NotReadableError`, `OverconstrainedError`,
  *    `NotFoundError`) muestran el título y el mensaje ESPECÍFICO en
@@ -44,19 +46,35 @@ function check(nombre, ok, detalle = '') {
   console.log(`${ok ? 'OK   ' : 'FALLA'} ${nombre}${detalle ? ` — ${detalle}` : ''}`);
 }
 
-/** Abre la app como un teléfono Android. */
-async function abrirTelefono(browser, { base, permisos = [], viewport = { width: 412, height: 915 } }) {
+/** Abre la app como un teléfono Android (o con el viewport/UA indicados). */
+async function abrirTelefono(browser, {
+  base,
+  permisos = [],
+  viewport = { width: 412, height: 915 },
+  userAgent = UA_TELEFONO,
+}) {
   const context = await browser.newContext({
     viewport,
     hasTouch: true,
     isMobile: true,
-    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-      + '(KHTML, like Gecko) Chrome/142.0.7444.175 Mobile Safari/537.36',
+    userAgent,
     bypassCSP: sinCsp,
   });
   if (permisos.length > 0) await context.grantPermissions(permisos, { origin: new URL(base).origin });
   return context;
 }
+
+/** UA de teléfono Android (el de la prueba principal). */
+const UA_TELEFONO = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Chrome/142.0.7444.175 Mobile Safari/537.36';
+
+/** UA de tablet Android (Samsung Tab, SIN «Mobile»: así lo detecta la app). */
+const UA_TABLET = 'Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Chrome/142.0.7444.175 Safari/537.36';
+
+/** UA de PC de escritorio (Windows). */
+const UA_ESCRITORIO = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Chrome/142.0.7444.175 Safari/537.36';
 
 /** Mensaje genérico que NO debe aparecer cuando el error tiene nombre. */
 const MENSAJE_GENERICO = /No se pudo abrir la cámara\. Usa "Teclear mi código"/;
@@ -235,12 +253,9 @@ async function selectorCamarasVisible(page) {
   return page.locator('#camera-picker').isVisible().catch(() => false);
 }
 
-/** Pulsa «Voltear» (toque real) y comprueba que la cámara sigue en marcha. */
-async function probarVoltear(page) {
-  const voltear = page.locator('[data-action="camera-flip"]');
-  if (!(await voltear.first().isVisible().catch(() => false))) return false;
-  await voltear.first().tap({ timeout: 5000 }).catch(() => {});
-  return camaraEnMarcha(page);
+/** ¿Sigue sin existir el botón «Voltear»? (la cara la decide la plataforma). */
+async function sinBotonVoltear(page) {
+  return (await page.locator('[data-action="camera-flip"]').count()) === 0;
 }
 
 /* --------------------------------- Ejecución --------------------------------- */
@@ -264,12 +279,13 @@ try {
     await cancelarEscaner(page);
   }
 
-  /* 1b) «Voltear» y selector de cámaras con más de una cámara. */
+  /* 1b) La cámara abre automáticamente: NO existe botón «Voltear» y el
+     selector de cámaras solo aparece con 2 o más. */
   const entradaAbierta = await pulsarAccion(page, 'ENTRADA');
   if (entradaAbierta.enMarcha) {
-    const voltearOk = await probarVoltear(page);
-    check('teléfono: «Voltear» mantiene la cámara en marcha', voltearOk,
-      voltearOk ? 'vídeo visible tras alternar' : 'la cámara se cerró al alternar');
+    const sinVoltear = await sinBotonVoltear(page);
+    check('teléfono: NO existe el botón «Voltear» en la pantalla de escaneo', sinVoltear,
+      sinVoltear ? 'la cara la decide la plataforma' : 'el botón sigue en la interfaz');
     // Con la cámara falsa de Chromium puede haber una sola entrada: si hay una
     // sola, el selector debe seguir oculto (no se inventa un control vacío).
     const camarasFalsas = await page.evaluate(() => navigator.mediaDevices
@@ -282,7 +298,7 @@ try {
       selectorVisible === selectorEsperado,
       `cámaras=${camarasFalsas} selectorVisible=${selectorVisible}`);
   } else {
-    check('teléfono: «Voltear» con la cámara en marcha (no aplica)', true,
+    check('teléfono: sin botón «Voltear» (no aplica)', await sinBotonVoltear(page),
       `la cámara no arrancó: ${entradaAbierta.aviso.slice(0, 80)}`);
   }
   await cancelarEscaner(page);
@@ -318,7 +334,32 @@ try {
   await page.setViewportSize({ width: 412, height: 915 });
   await page.waitForTimeout(300);
 
-  /* 1d) Errores SIMULADOS de getUserMedia: mensaje específico, nunca el genérico. */
+  /* 1e) TABLET y ESCRITORIO: la cámara abre sola con su plataforma
+     (tablet → frontal por defecto; PC → integrada/frontal), sin «Voltear». */
+  await page.evaluate((ua) => Object.defineProperty(navigator, 'userAgent', { value: ua }), UA_TABLET);
+  await page.setViewportSize({ width: 800, height: 1280 });
+  await page.waitForTimeout(300);
+  const tablet = await pulsarAccion(page, 'ENTRADA');
+  check('tablet (800×1280, UA de tablet): «ENTRADA» abre la cámara sola', tablet.enMarcha,
+    tablet.enMarcha ? 'vídeo visible (frontal por defecto)' : tablet.aviso.slice(0, 140));
+  check('tablet: NO existe el botón «Voltear»', await sinBotonVoltear(page));
+  await cancelarEscaner(page);
+
+  await page.evaluate((ua) => Object.defineProperty(navigator, 'userAgent', { value: ua }), UA_ESCRITORIO);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(300);
+  const escritorio = await pulsarAccion(page, 'ENTRADA');
+  check('escritorio (1280×800, UA de Windows): «ENTRADA» abre la cámara sola', escritorio.enMarcha,
+    escritorio.enMarcha ? 'vídeo visible (frontal/integrada)' : escritorio.aviso.slice(0, 140));
+  check('escritorio: NO existe el botón «Voltear»', await sinBotonVoltear(page));
+  await cancelarEscaner(page);
+
+  // Se vuelve al UA y tamaño de teléfono para el resto de comprobaciones.
+  await page.evaluate((ua) => Object.defineProperty(navigator, 'userAgent', { value: ua }), UA_TELEFONO);
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.waitForTimeout(300);
+
+  /* 1f) Errores SIMULADOS de getUserMedia: mensaje específico, nunca el genérico. */
   const erroresSimulados = [
     { name: 'NotAllowedError', titulo: /permiso/i, mensaje: /Permiso de cámara denegado/ },
     { name: 'NotReadableError', titulo: /no está disponible/i, mensaje: /El sistema cerró o liberó la cámara/ },
