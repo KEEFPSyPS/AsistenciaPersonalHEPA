@@ -48,6 +48,48 @@ describe('probarCamara', () => {
   });
 });
 
+describe('probarCamara — prueba la MISMA cara por defecto del dispositivo', () => {
+  /** navigator falso que recuerda los constraints pedidos. */
+  function navConCaptura() {
+    const pista = { readyState: 'live', stop: vi.fn() };
+    const stream = { getVideoTracks: () => [pista], getTracks: () => [pista] };
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    return { nav: { mediaDevices: { getUserMedia } }, getUserMedia };
+  }
+
+  it('en teléfono pide la TRASERA (environment)', async () => {
+    const { nav, getUserMedia } = navConCaptura();
+    const ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Safari/537.36';
+    const resultado = await probarCamara({ nav, hints: { userAgent: ua, screenWidth: 412 } });
+    expect(resultado.facingMode).toBe('environment');
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: 'environment' } });
+  });
+
+  it('en PC pide la FRONTAL (user)', async () => {
+    const { nav, getUserMedia } = navConCaptura();
+    const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+    const resultado = await probarCamara({ nav, hints: { userAgent: ua, screenWidth: 1920 } });
+    expect(resultado.facingMode).toBe('user');
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: 'user' } });
+  });
+
+  it('en tablet pide la FRONTAL (user) por defecto', async () => {
+    const { nav } = navConCaptura();
+    const ua = 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)';
+    const resultado = await probarCamara({ nav, hints: { userAgent: ua, screenWidth: 1024 } });
+    expect(resultado.facingMode).toBe('user');
+  });
+
+  it('también informa la cara cuando falla (para «Detalles técnicos»)', async () => {
+    const nav = navFalso({
+      getUserMedia: vi.fn().mockRejectedValue(Object.assign(new Error('x'), { name: 'NotAllowedError' })),
+    });
+    const ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Safari/537.36';
+    const resultado = await probarCamara({ nav, hints: { userAgent: ua, screenWidth: 412 } });
+    expect(resultado).toMatchObject({ ok: false, errorName: 'NotAllowedError', facingMode: 'environment' });
+  });
+});
+
 describe('describirPruebaCamara', () => {
   it('éxito: dice que funciona y que no se guardó nada', () => {
     const texto = describirPruebaCamara({ ok: true, devolvioVideo: true });

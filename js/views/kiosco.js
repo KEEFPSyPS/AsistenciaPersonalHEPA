@@ -47,6 +47,7 @@ import {
   camerasWithoutLabels,
   chooseCamera,
   clearSavedCameraId,
+  defaultFacingForPlatform,
   detectPlatform,
   getSavedCameraId,
   isFatalCameraError,
@@ -70,8 +71,6 @@ const view = {
   person: null,
   origin: ORIGINS.MANUAL,
   scanner: null,
-  /** `true` cuando el usuario alternó a la cámara trasera en este dispositivo. */
-  backCamera: false,
   timers: { feedback: null, idle: null, lockout: null, pista: null },
 };
 
@@ -486,14 +485,17 @@ async function startScanner() {
     //    pedirá el PROPIO `html5-qrcode.start()` con `facingMode`.
     const cameras = await listCameras({ requestPermission: false });
 
-    // 2) Elegir la cámara de ESTE dispositivo con la lógica pura. Con etiquetas
-    //    reales (permiso ya concedido) se respeta la preferencia guardada; sin
-    //    etiquetas el `deviceId` no es fiable y manda `facingMode`.
+    // 2) Elegir la cámara de ESTE dispositivo con la lógica pura. La cara por
+    //    defecto la decide la plataforma (teléfono → trasera; PC y tablet →
+    //    frontal, con la trasera como respaldo automático). Con etiquetas
+    //    reales (permiso ya concedido) manda la cámara elegida en el selector;
+    //    sin etiquetas el `deviceId` no es fiable y manda `facingMode`.
     const saved = getSavedCameraId();
-    const facingPreferida = view.backCamera ? 'environment' : 'user';
+    const platform = detectPlatform();
+    const facingPreferida = defaultFacingForPlatform(platform);
     const selection = camerasWithoutLabels(cameras)
       ? { deviceId: '', source: 'fallback', reason: 'sin-etiquetas' }
-      : chooseCamera(cameras, detectPlatform(), saved, { preferredFacing: facingPreferida });
+      : chooseCamera(cameras, platform, saved);
     const chain = cameraConstraintChain({ deviceId: selection.deviceId, facingMode: facingPreferida });
 
     // 3) Abrir probando los constraints EN CASCADA.
@@ -580,7 +582,7 @@ async function abrirCamaraConCascada(Html5Qrcode, chain, { fps = 10 } = {}) {
  * etiqueta del `localStorage`.
  *
  * @param {{captureRunning?: boolean}} [options] `captureRunning: false` no
- *   toca el escáner en marcha (se usa al pulsar «Voltear»).
+ *   toca el escáner en marcha (se usa al cambiar la cámara desde el selector).
  */
 export async function refreshCameraList({ captureRunning = true } = {}) {
   const select = byId('camera-select');
@@ -604,9 +606,7 @@ export async function refreshCameraList({ captureRunning = true } = {}) {
   }
   const current = activa
     || saved
-    || chooseCamera(cameras, detectPlatform(), saved, {
-      preferredFacing: view.backCamera ? 'environment' : 'user',
-    }).deviceId;
+    || chooseCamera(cameras, detectPlatform(), saved).deviceId;
   select.innerHTML = cameras
     .map((camera) => {
       const label = escapeHtml(camera.label);
@@ -1087,37 +1087,18 @@ export function initKiosco(handlers = {}) {
     if (deviceId) saveCameraId(deviceId);
     else clearSavedCameraId();
     showToast('Cámara actualizada', 'success');
-    // La preferencia guardada manda sobre «Voltear»: si el usuario eligió una
-    // cámara concreta, el botón de alternar vuelve a la elección automática.
-    view.backCamera = false;
     await stopScanner({ keepFace: true });
     await startScanner();
   });
 
-  // Botón para volver a la elección automática (borra la preferencia).
+  // Botón para volver a la elección automática por plataforma (borra la
+  // preferencia guardada): sirve a una tablet instalada al revés o que debe usar
+  // otra lente, sin necesidad de un botón «Voltear».
   root.querySelector('[data-action="camera-auto"]')?.addEventListener('click', async () => {
     clearSavedCameraId();
-    view.backCamera = false;
     showToast('Cámara automática activada', 'success');
     await stopScanner({ keepFace: true });
     await startScanner();
-  });
-
-  // Botón para alternar frontal ↔ trasera (solo tiene efecto en móviles).
-  //
-  // `view.backCamera` lo respeta `startScanner()` al elegir cámara
-  // (`chooseCamera({ preferredFacing })`) y la cadena empieza por esa cara. Si
-  // aun así no hay cámara trasera, la cascada cae en la frontal en vez de
-  // quedarse sin imagen.
-  root.querySelector('[data-action="camera-flip"]')?.addEventListener('click', async () => {
-    view.backCamera = !view.backCamera;
-    clearSavedCameraId();
-    const nombreCara = view.backCamera ? 'Cámara trasera' : 'Cámara frontal';
-    showToast(nombreCara, 'info');
-    await stopScanner({ keepFace: true });
-    await startScanner();
-    // El selector debe seguir reflejando la cámara que acaba de arrancar.
-    await refreshCameraList();
   });
 
   // Si se conecta o desconecta una cámara, se refresca la lista del selector.

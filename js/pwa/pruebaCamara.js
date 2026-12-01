@@ -4,7 +4,15 @@
  * No registra nada, no envía nada y no guarda nada: pide un stream de vídeo,
  * lo apaga enseguida y devuelve el resultado con el `error.name` exacto.
  */
-import { CAMERA_ERRORS, cameraConstraints, cameraErrorMessage, cameraErrorTitle, parseCameraError, stopStream } from '../pwa/camera.js';
+import {
+  CAMERA_ERRORS,
+  cameraErrorMessage,
+  cameraErrorTitle,
+  defaultFacingForPlatform,
+  detectPlatform,
+  parseCameraError,
+  stopStream,
+} from '../pwa/camera.js';
 
 /** Tiempo máximo que se espera a que la cámara responda. */
 export const CAMERA_TEST_TIMEOUT_MS = 8000;
@@ -49,19 +57,30 @@ export function describirPruebaCamara({ ok, errorName = '', devolvioVideo = fals
 /**
  * Abre la cámara, comprueba si entrega imagen y la cierra.
  *
+ * Prueba la MISMA cámara que abrirá el escáner por defecto en este dispositivo:
+ * `defaultFacingForPlatform(detectPlatform())` (trasera en teléfono, frontal en
+ * PC y tablet). Así el resultado de la prueba refleja lo que verá la persona.
+ *
  * @param {object} [env]
  * @param {object} [env.nav] navigator
  * @param {number} [env.timeoutMs]
- * @returns {Promise<{ok: boolean, errorName: string, devolvioVideo: boolean, secure: boolean}>}
+ * @param {object} [env.hints] pistas de `detectPlatform()` (pruebas)
+ * @returns {Promise<{ok: boolean, errorName: string, devolvioVideo: boolean, secure: boolean, facingMode: string}>}
  */
-export async function probarCamara({ nav = globalThis.navigator, timeoutMs = CAMERA_TEST_TIMEOUT_MS } = {}) {
+export async function probarCamara({
+  nav = globalThis.navigator,
+  timeoutMs = CAMERA_TEST_TIMEOUT_MS,
+  hints = {},
+} = {}) {
   const secure = globalThis.window?.isSecureContext !== false;
-  if (!nav?.mediaDevices?.getUserMedia) return { ok: false, errorName: 'Unsupported', devolvioVideo: false, secure };
+  const facingMode = defaultFacingForPlatform(detectPlatform(hints));
+  if (!nav?.mediaDevices?.getUserMedia) {
+    return { ok: false, errorName: 'Unsupported', devolvioVideo: false, secure, facingMode };
+  }
   let stream = null;
   try {
-    const constraints = cameraConstraints('');
     stream = await Promise.race([
-      nav.mediaDevices.getUserMedia({ video: constraints }),
+      nav.mediaDevices.getUserMedia({ video: { facingMode } }),
       new Promise((_, rechazar) => setTimeout(() => rechazar(Object.assign(new Error('sin respuesta'), { name: 'TimeoutError' })), timeoutMs)),
     ]);
     const pista = stream?.getVideoTracks?.()[0];
@@ -70,9 +89,10 @@ export async function probarCamara({ nav = globalThis.navigator, timeoutMs = CAM
       errorName: '',
       devolvioVideo: Boolean(pista && pista.readyState === 'live'),
       secure,
+      facingMode,
     };
   } catch (error) {
-    return { ok: false, errorName: String(error?.name ?? 'Error'), devolvioVideo: false, secure };
+    return { ok: false, errorName: String(error?.name ?? 'Error'), devolvioVideo: false, secure, facingMode };
   } finally {
     // La pista se cierra SIEMPRE: la prueba no deja la cámara ocupada.
     stopStream(stream);
