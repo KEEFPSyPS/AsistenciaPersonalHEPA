@@ -265,12 +265,12 @@ const base = urlArg && !servir ? urlArg : server.url;
 const navegadorConCamara = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const navegadorSinCamara = await chromium.launch({ args: ['--use-fake-ui-for-media-stream'] });
 
-try {
-  /* 1) Las cuatro acciones abren la cámara. */
-  const contexto = await abrirTelefono(navegadorConCamara, { base, permisos: ['camera'] });
-  if (servir) await redirigirAlEmulador(contexto);
+/** 1) Teléfono 412×915: las cuatro acciones, sin «Voltear» y horizontal. */
+async function comprobarTelefono(navegador, baseUrl, conEmulador) {
+  const contexto = await abrirTelefono(navegador, { base: baseUrl, permisos: ['camera'] });
+  if (conEmulador) await redirigirAlEmulador(contexto);
   const page = await contexto.newPage();
-  await abrirKiosco(page, base);
+  await abrirKiosco(page, baseUrl);
   await configurarDispositivo(page);
   for (const accion of ACCIONES) {
     const { enMarcha, aviso, estado } = await pulsarAccion(page, accion);
@@ -333,32 +333,41 @@ try {
   await cancelarEscaner(page);
   await page.setViewportSize({ width: 412, height: 915 });
   await page.waitForTimeout(300);
+  await contexto.close();
+}
 
-  /* 1e) TABLET y ESCRITORIO: la cámara abre sola con su plataforma
-     (tablet → frontal por defecto; PC → integrada/frontal), sin «Voltear». */
-  await page.evaluate((ua) => Object.defineProperty(navigator, 'userAgent', { value: ua }), UA_TABLET);
-  await page.setViewportSize({ width: 800, height: 1280 });
-  await page.waitForTimeout(300);
-  const tablet = await pulsarAccion(page, 'ENTRADA');
-  check('tablet (800×1280, UA de tablet): «ENTRADA» abre la cámara sola', tablet.enMarcha,
-    tablet.enMarcha ? 'vídeo visible (frontal por defecto)' : tablet.aviso.slice(0, 140));
-  check('tablet: NO existe el botón «Voltear»', await sinBotonVoltear(page));
+/**
+ * Una plataforma concreta (tablet o escritorio): la cámara debe abrirse SOLA.
+ * @param {{base: string, servir: boolean, nombre: string, viewport: object, userAgent: string}} opciones
+ */
+async function comprobarEscenaPorPlataforma(navegador, { base: baseUrl, servir: conEmulador, nombre, viewport, userAgent }) {
+  const contexto = await abrirTelefono(navegador, {
+    base: baseUrl,
+    permisos: ['camera'],
+    viewport,
+    userAgent,
+  });
+  if (conEmulador) await redirigirAlEmulador(contexto);
+  const page = await contexto.newPage();
+  await abrirKiosco(page, baseUrl);
+  await configurarDispositivo(page);
+  const apertura = await pulsarAccion(page, 'ENTRADA');
+  check(`${nombre} (${viewport.width}×${viewport.height}): «ENTRADA» abre la cámara sola`, apertura.enMarcha,
+    apertura.enMarcha ? 'vídeo visible' : apertura.aviso.slice(0, 140));
+  const sinVoltear = await sinBotonVoltear(page);
+  check(`${nombre}: NO existe el botón «Voltear»`, sinVoltear,
+    sinVoltear ? 'la cara la decide la plataforma' : 'el botón sigue en la interfaz');
   await cancelarEscaner(page);
+  await contexto.close();
+}
 
-  await page.evaluate((ua) => Object.defineProperty(navigator, 'userAgent', { value: ua }), UA_ESCRITORIO);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForTimeout(300);
-  const escritorio = await pulsarAccion(page, 'ENTRADA');
-  check('escritorio (1280×800, UA de Windows): «ENTRADA» abre la cámara sola', escritorio.enMarcha,
-    escritorio.enMarcha ? 'vídeo visible (frontal/integrada)' : escritorio.aviso.slice(0, 140));
-  check('escritorio: NO existe el botón «Voltear»', await sinBotonVoltear(page));
-  await cancelarEscaner(page);
-
-  // Se vuelve al UA y tamaño de teléfono para el resto de comprobaciones.
-  await page.evaluate((ua) => Object.defineProperty(navigator, 'userAgent', { value: ua }), UA_TELEFONO);
-  await page.setViewportSize({ width: 412, height: 915 });
-  await page.waitForTimeout(300);
-
+/** 2 a 4) Errores simulados, «Probar cámara», «Detalles técnicos» y permiso. */
+async function ejecutarRestoDeComprobaciones(navegador, baseUrl, conEmulador) {
+  const contexto = await abrirTelefono(navegador, { base: baseUrl, permisos: ['camera'] });
+  if (conEmulador) await redirigirAlEmulador(contexto);
+  const page = await contexto.newPage();
+  await abrirKiosco(page, baseUrl);
+  await configurarDispositivo(page);
   /* 1f) Errores SIMULADOS de getUserMedia: mensaje específico, nunca el genérico. */
   const erroresSimulados = [
     { name: 'NotAllowedError', titulo: /permiso/i, mensaje: /Permiso de cámara denegado/ },
@@ -416,11 +425,11 @@ try {
   await contexto.close();
 
   /* 3) Permiso DENEGADO: mensaje accionable. */
-  const contextoNegado = await abrirTelefono(navegadorConCamara, { base });
-  if (servir) await redirigirAlEmulador(contextoNegado);
+  const contextoNegado = await abrirTelefono(navegador, { base: baseUrl });
+  if (conEmulador) await redirigirAlEmulador(contextoNegado);
   await contextoNegado.clearPermissions();
   const pageNegado = await contextoNegado.newPage();
-  await abrirKiosco(pageNegado, base);
+  await abrirKiosco(pageNegado, baseUrl);
   await configurarDispositivo(pageNegado);
   const negado = await pulsarAccion(pageNegado, 'ENTRADA');
   // Con cámara FALSA de Chromium el permiso denegado NO bloquea el arranque: si
@@ -436,10 +445,10 @@ try {
   await contextoNegado.close();
 
   /* 4) Sin cámara: mensaje específico. */
-  const contextoSin = await abrirTelefono(navegadorSinCamara, { base, permisos: ['camera'] });
-  if (servir) await redirigirAlEmulador(contextoSin);
+  const contextoSin = await abrirTelefono(navegadorSinCamara, { base: baseUrl, permisos: ['camera'] });
+  if (conEmulador) await redirigirAlEmulador(contextoSin);
   const pageSin = await contextoSin.newPage();
-  await abrirKiosco(pageSin, base);
+  await abrirKiosco(pageSin, baseUrl);
   await configurarDispositivo(pageSin);
   const sinCamara = await pulsarAccion(pageSin, 'COMIDA_SALIDA');
   // Igual que arriba: si Chromium entrega igualmente la cámara falsa, se deja
@@ -452,6 +461,21 @@ try {
     check('sin cámara: mensaje específico (no se detectó ninguna cámara)', /ninguna cámara|no se detect/i.test(aviso), aviso.slice(0, 200));
   }
   await contextoSin.close();
+  await contexto.close();
+}
+
+try {
+  await comprobarTelefono(navegadorConCamara, base, servir);
+  /* 1e) TABLET y ESCRITORIO: la cámara abre sola con su plataforma
+     (tablet → frontal por defecto; PC → integrada/frontal), sin «Voltear».
+     Cada uno usa su PROPIO contexto (UA y tamaño reales, página desde cero). */
+  await comprobarEscenaPorPlataforma(navegadorConCamara, {
+    base, servir, nombre: 'tablet', viewport: { width: 800, height: 1280 }, userAgent: UA_TABLET,
+  });
+  await comprobarEscenaPorPlataforma(navegadorConCamara, {
+    base, servir, nombre: 'escritorio', viewport: { width: 1280, height: 800 }, userAgent: UA_ESCRITORIO,
+  });
+  await ejecutarRestoDeComprobaciones(navegadorConCamara, base, servir);
 } finally {
   await navegadorConCamara.close();
   await navegadorSinCamara.close();
