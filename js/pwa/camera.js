@@ -286,26 +286,26 @@ export function pickCameraByFacing(list, facing, isMobile = true) {
 }
 
 /**
- * Elige la cámara que debe usarse en este dispositivo.
+ * Elige la cámara que debe usarse en este dispositivo (SIEMPRE automático).
  *
  * Orden de decisión:
  *   1. Si la preferencia guardada existe en la lista, se usa (deviceId exacto).
- *      Si ya no existe (ids que cambian al borrar datos o al desconectar un USB)
- *      se ignora sin error y se pasa a la elección automática.
- *   2. Elección automática:
- *      · teléfono/tablet → `preferredFacing` si se indica (lo usa «Voltear»),
- *        y si no, la frontal (`user`); nunca un sensor auxiliar.
- *      · PC → una cámara integrada (por etiqueta); si no hay, la primera que
- *        no sea virtual/externa; si todas lo son, la predeterminada del sistema.
+ *      Es la única elección manual: el selector `#camera-select`
+ *      («Usar cámara automática» la borra). Si ya no existe (ids que cambian al
+ *      borrar datos o al desconectar un USB) se ignora sin error.
+ *   2. Elección automática por plataforma, sin sensores auxiliares
+ *      (macro/depth/IR) ni cámaras virtuales/externas:
+ *      · teléfono → la TRASERA principal (`environment`); si no hay, la frontal.
+ *      · tablet   → la frontal (`user`); si no hay, la trasera.
+ *      · PC       → la integrada; si no hay, la primera válida.
  *   3. Si no hay ninguna cámara, `deviceId` vacío y el navegador decide.
  *
  * @param {Array<{deviceId: string, label?: string, facingMode?: string}>} devices
  * @param {'phone'|'tablet'|'desktop'} platform
  * @param {string} savedDeviceId
- * @param {{preferredFacing?: 'user'|'environment'}} [options]
  * @returns {{deviceId: string, label: string, source: 'saved'|'auto'|'fallback', reason: string}}
  */
-export function chooseCamera(devices, platform, savedDeviceId = '', { preferredFacing = '' } = {}) {
+export function chooseCamera(devices, platform, savedDeviceId = '') {
   const list = Array.isArray(devices) ? devices.filter((item) => item && item.deviceId) : [];
 
   if (list.length === 0) {
@@ -332,13 +332,15 @@ export function chooseCamera(devices, platform, savedDeviceId = '', { preferredF
     .filter((device) => !isAuxiliaryCameraLabel(device.label));
   const isMobile = platform === 'phone' || platform === 'tablet';
 
-  // 2a) Móvil: la cara pedida («Voltear») y, si no, la frontal. La etiqueta
-  //     («trasera/postrera/back/rear» vs «frontal/delantera/front») y el
-  //     `facingMode` se reconocen en español e inglés; los sensores auxiliares
-  //     (macro/depth/IR) nunca ganan a la cámara principal.
+  // 2a) Móvil: la cara por defecto de la plataforma y la contraria como
+  //     respaldo automático (teléfono → trasera; tablet → frontal). La etiqueta
+  //     («trasera/posterior/back/rear» vs «frontal/delantera/front») y el
+  //     `facingMode` se reconocen en español e inglés.
   if (isMobile) {
-    const facing = preferredFacing === 'environment' ? 'environment' : 'user';
-    const elegida = pickCameraByFacing(notExternal, facing, true);
+    const preferida = defaultFacingForPlatform(platform);
+    const respaldo = preferida === 'environment' ? 'user' : 'environment';
+    const elegida = pickCameraByFacing(notExternal, preferida, true)
+      ?? pickCameraByFacing(notExternal, respaldo, true);
     if (elegida) return elegida;
   } else {
     // 2b) PC: cámara integrada por etiqueta.
@@ -578,10 +580,19 @@ export function stopVideoTracksIn(contenedor) {
 }
 
 /**
- * Detecta el tipo de plataforma de forma aproximada.
- * Se basa en la cadena del navegador y el tamaño de pantalla: es suficiente
- * para decidir entre "cámara frontal" (móvil) y "cámara integrada" (PC).
- * @param {{userAgent?: string, screenWidth?: number}} [hints]
+ * Detecta el tipo de plataforma.
+ *
+ * Reglas (en este orden), pensadas para no confundir un teléfono tumbado con
+ * una tablet ni un iPad moderno con un Mac:
+ *   1. `Android` con `Mobile`, `iPhone` o `iPod` → **`'phone'`** SIEMPRE, aunque
+ *      `screen.width` supere 768 px. Un teléfono en horizontal declara
+ *      800–915 px de ancho y antes se clasificaba como tablet (abría la
+ *      cámara frontal en vez de la trasera).
+ *   2. `iPad`, `Tablet`, `Android` sin `Mobile`, o UA de macOS (`Macintosh`)
+ *      con `maxTouchPoints > 1` (iPadOS 13+ se presenta como Mac) → **`'tablet'`**.
+ *   3. Resto → **`'desktop'`**.
+ *
+ * @param {{userAgent?: string, screenWidth?: number, maxTouchPoints?: number}} [hints]
  * @returns {'phone'|'tablet'|'desktop'}
  */
 export function detectPlatform(hints = {}) {
@@ -589,15 +600,48 @@ export function detectPlatform(hints = {}) {
     ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
   const width = hints.screenWidth
     ?? (typeof window !== 'undefined' ? window.screen?.width ?? 1920 : 1920);
+  const touchPoints = hints.maxTouchPoints
+    ?? (typeof navigator !== 'undefined' ? navigator.maxTouchPoints ?? 0 : 0);
 
-  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(userAgent);
-  // En Windows/macOS de escritorio el UA no trae "Android"; Android sí.
-  const isAndroid = /Android/i.test(userAgent);
+  // 1) Teléfonos: el UA manda sobre el ancho (en horizontal supera 768 px).
+  if (/iPhone|iPod/i.test(userAgent)) return 'phone';
+  if (/Android/i.test(userAgent) && /Mobile/i.test(userAgent)) return 'phone';
 
-  if (!isMobileUa && !isAndroid) return 'desktop';
-  // Tablet: Android sin "Mobile" en el UA, o pantalla ancha.
-  if (isAndroid && !/Mobile/i.test(userAgent)) return 'tablet';
-  return width >= 768 ? 'tablet' : 'phone';
+  // 2) iPadOS 13+ se presenta como Mac: un Mac CON pantalla táctil es un iPad.
+  //    Se comprueba antes que el resto para no confundirlo con escritorio.
+  if (/Macintosh|Mac OS X/i.test(userAgent) && !/iPhone|iPad/i.test(userAgent)) {
+    return touchPoints > 1 ? 'tablet' : 'desktop';
+  }
+
+  // 3) Tablets: iPad o «Tablet» como PALABRA («tablet PC» de escritorio no
+  //    cuenta), y Android sin «Mobile» (los tablets Android no lo llevan).
+  if (/iPad/i.test(userAgent)) return 'tablet';
+  if (/\bTablet\b/i.test(userAgent)) return 'tablet';
+  if (/Android/i.test(userAgent)) return 'tablet';
+
+  // 4) Otro UA móvil sin pistas (navegador raro con «Mobile»): por tamaño.
+  if (/Mobile/i.test(userAgent)) return width >= 768 ? 'tablet' : 'phone';
+  return 'desktop';
+}
+
+/**
+ * Cara de cámara que se abre por defecto en cada plataforma.
+ *
+ *   · `'phone'`   → `'environment'` (trasera: enfoca el QR, no al usuario).
+ *   · `'desktop'` → `'user'` (la integrada/frontal del equipo).
+ *   · `'tablet'`  → `'user'` (kiosco de mostrador frente al usuario).
+ *
+ * La tablet NO depende de una sola cara: `cameraConstraintChain()` pone esta
+ * cara primero y la contraria después, así que si la tablet no tiene frontal
+ * (o falla) se abre la trasera en automático, sin botón «Voltear». El
+ * `deviceId` elegido en `#camera-select` va por delante de ambas cuando
+ * existen etiquetas reales.
+ *
+ * @param {'phone'|'tablet'|'desktop'} platform
+ * @returns {'user'|'environment'}
+ */
+export function defaultFacingForPlatform(platform) {
+  return platform === 'phone' ? 'environment' : 'user';
 }
 
 /** Lado mínimo y máximo del recuadro del QR (px de CSS). */
@@ -650,11 +694,12 @@ export function calcularQrbox(viewfinderWidth, viewfinderHeight) {
  *      `chooseCamera()`: va PRIMERO o `facingMode` abriría otra cámara y el
  *      `deviceId` nunca se alcanzaría (se ignoraban el selector y el filtrado
  *      de sensores auxiliares).
- *   2. `facingMode` preferido (`environment` si el usuario pulsó «Voltear»,
- *      `user` en caso contrario). Es lo único que puede pedir el permiso en un
- *      único `getUserMedia` cuando aún no hay etiquetas: por eso abre la
- *      cadena en el primer uso.
- *   3. El otro `facingMode` (frontal ↔ trasera) como respaldo.
+ *   2. `facingMode` preferido: `defaultFacingForPlatform(platform)` — `environment`
+ *      en teléfono (trasera) y `user` en PC/tablet (frontal). Es lo único que
+ *      puede pedir el permiso en un único `getUserMedia` cuando aún no hay
+ *      etiquetas, y la tablet cae en automático a la cara contraria si no hay
+ *      frontal.
+ *   3. El otro `facingMode` (trasera ↔ frontal) como respaldo automático.
  *
  * @param {{deviceId?: string, facingMode?: string}} preferences
  * @returns {Array<{facingMode?: string, deviceId?: {exact: string}}>}

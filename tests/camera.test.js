@@ -17,6 +17,7 @@ import {
   cameraErrorTitle,
   camerasWithoutLabels,
   chooseCamera,
+  defaultFacingForPlatform,
   detectPlatform,
   isAuxiliaryCameraLabel,
   isBackCameraLabel,
@@ -91,10 +92,10 @@ describe('chooseCamera — PC', () => {
 });
 
 describe('chooseCamera — teléfono y tablet', () => {
-  it('en teléfono elige la frontal', () => {
+  it('en teléfono abre la TRASERA (facing back) sin pedir nada', () => {
     const result = chooseCamera(PHONE_DEVICES, 'phone', '');
-    expect(result.deviceId).toBe('front-1');
-    expect(result.reason).toBe('frontal');
+    expect(result.deviceId).toBe('back-1');
+    expect(result.reason).toBe('trasera');
   });
 
   it('en tablet elige la frontal', () => {
@@ -157,7 +158,7 @@ describe('camerasWithoutLabels — elección sin y con etiquetas', () => {
   });
 });
 
-describe('«Voltear» — la cara pedida manda en móvil', () => {
+describe('cámara automática por plataforma — teléfono', () => {
   /** Teléfono real: frontal, trasera principal y un sensor macro auxiliar. */
   const TELEFONO_TRIPLE = [
     { deviceId: 'front-1', label: 'camera2 1, facing front' },
@@ -165,40 +166,72 @@ describe('«Voltear» — la cara pedida manda en móvil', () => {
     { deviceId: 'back-0', label: 'camera2 0, facing back' },
   ];
 
-  it('sin «Voltear» elige la frontal', () => {
+  it('en teléfono abre la TRASERA principal sin tocar ningún botón', () => {
     const result = chooseCamera(TELEFONO_TRIPLE, 'phone', '');
+    expect(result.deviceId).toBe('back-0');
+    expect(result.reason).toBe('trasera');
+  });
+
+  it('nunca elige el sensor macro aunque venga antes que la trasera', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', '');
+    expect(result.deviceId).not.toBe('macro-1');
+  });
+
+  it('si el teléfono no tiene trasera, cae en automático a la frontal', () => {
+    const soloFrontal = [{ deviceId: 'front-1', label: 'Front Camera' }];
+    const result = chooseCamera(soloFrontal, 'phone', '');
+    expect(result.deviceId).toBe('front-1');
+  });
+
+  it('sin trasera ni frontal usa la primera válida (nunca deja la pantalla sin vídeo)', () => {
+    const sinCaras = [
+      { deviceId: 'depth-1', label: 'Depth Camera' },
+      { deviceId: 'cam-2', label: 'Camera 0' },
+    ];
+    const result = chooseCamera(sinCaras, 'phone', '');
+    expect(result.deviceId).toBe('cam-2');
+  });
+
+  it('la preferencia guardada sigue mandando sobre la elección automática', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', 'front-1');
+    // El selector `#camera-select` permite fijar una cámara concreta.
+    expect(result).toMatchObject({ deviceId: 'front-1', source: 'saved' });
+  });
+
+  it('una preferencia guardada que ya no existe se ignora sin error', () => {
+    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', 'camara-desconectada');
+    expect(result).toMatchObject({ deviceId: 'back-0', source: 'auto' });
+  });
+});
+
+describe('cámara automática por plataforma — tablet', () => {
+  const TABLET_TRIPLE = [
+    { deviceId: 'back-0', label: 'camera2 0, facing back' },
+    { deviceId: 'front-1', label: 'camera2 1, facing front' },
+    { deviceId: 'ir-2', label: 'camera2 2, IR Camera' },
+  ];
+
+  it('con frontal y trasera elige la frontal (kiosco de mostrador)', () => {
+    const result = chooseCamera(TABLET_TRIPLE, 'tablet', '');
     expect(result.deviceId).toBe('front-1');
     expect(result.reason).toBe('frontal');
   });
 
-  it('con «Voltear» elige la trasera PRINCIPAL y no la macro', () => {
-    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', '', { preferredFacing: 'environment' });
-    expect(result.deviceId).toBe('back-0');
-    expect(result.deviceId).not.toBe('macro-1');
-    expect(result.reason).toBe('trasera');
-  });
-
-  it('«Voltear» funciona también en tablet', () => {
-    const result = chooseCamera(TELEFONO_TRIPLE, 'tablet', '', { preferredFacing: 'environment' });
+  it('tablet con SOLO trasera: cae en automático a la trasera', () => {
+    const soloTrasera = [{ deviceId: 'back-0', label: 'camera2 0, facing back' }];
+    const result = chooseCamera(soloTrasera, 'tablet', '');
     expect(result.deviceId).toBe('back-0');
   });
 
-  it('si no hay cámara trasera, «Voltear» no deja la pantalla sin imagen', () => {
+  it('tablet con SOLO frontal: usa la frontal', () => {
     const soloFrontal = [{ deviceId: 'front-1', label: 'Front Camera' }];
-    const result = chooseCamera(soloFrontal, 'phone', '', { preferredFacing: 'environment' });
+    const result = chooseCamera(soloFrontal, 'tablet', '');
     expect(result.deviceId).toBe('front-1');
   });
 
-  it('la preferencia guardada sigue ganando a la cara pedida', () => {
-    const result = chooseCamera(TELEFONO_TRIPLE, 'phone', 'macro-1', { preferredFacing: 'environment' });
-    // Si el usuario eligió expresamente esa cámara en el selector, se respeta.
-    expect(result).toMatchObject({ deviceId: 'macro-1', source: 'saved' });
-  });
-
-  it('en PC la cara pedida no altera la elección de cámara integrada', () => {
-    const result = chooseCamera(DESKTOP_DEVICES, 'desktop', '', { preferredFacing: 'environment' });
-    expect(result.deviceId).toBe('int-1');
-    expect(result.reason).toBe('integrada');
+  it('la tablet puede recordar otra lente desde el selector (instalada al revés)', () => {
+    const result = chooseCamera(TABLET_TRIPLE, 'tablet', 'back-0');
+    expect(result).toMatchObject({ deviceId: 'back-0', source: 'saved' });
   });
 });
 
@@ -262,14 +295,29 @@ describe('detectPlatform', () => {
   it('detecta PC de escritorio', () => {
     const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
     expect(detectPlatform({ userAgent: ua, screenWidth: 1920 })).toBe('desktop');
+    const macOS = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+    // Un Mac SIN táctil sigue siendo escritorio.
+    expect(detectPlatform({ userAgent: macOS, screenWidth: 1440, maxTouchPoints: 0 })).toBe('desktop');
   });
 
-  it('detecta teléfono Android', () => {
+  it('detecta teléfono Android en vertical', () => {
     const ua = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit Mobile';
     expect(detectPlatform({ userAgent: ua, screenWidth: 412 })).toBe('phone');
   });
 
-  it('detecta tablet Android sin "Mobile" en el UA', () => {
+  it('un teléfono Android en HORIZONTAL sigue siendo phone aunque supere 768 px', () => {
+    const ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Mobile Safari/537.36';
+    expect(detectPlatform({ userAgent: ua, screenWidth: 915 })).toBe('phone');
+    expect(detectPlatform({ userAgent: ua, screenWidth: 800 })).toBe('phone');
+  });
+
+  it('un iPhone en horizontal (915×412) sigue siendo phone', () => {
+    const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+    expect(detectPlatform({ userAgent: ua, screenWidth: 915 })).toBe('phone');
+    expect(detectPlatform({ userAgent: ua, screenWidth: 412 })).toBe('phone');
+  });
+
+  it('detecta tablet Android sin «Mobile» en el UA', () => {
     const ua = 'Mozilla/5.0 (Linux; Android 13; SM-X700) AppleWebKit';
     expect(detectPlatform({ userAgent: ua, screenWidth: 1280 })).toBe('tablet');
   });
@@ -277,6 +325,34 @@ describe('detectPlatform', () => {
   it('detecta iPad', () => {
     const ua = 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)';
     expect(detectPlatform({ userAgent: ua, screenWidth: 1024 })).toBe('tablet');
+  });
+
+  it('detecta iPadOS MODERNO (UA de Mac + maxTouchPoints) como tablet, no PC', () => {
+    const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15';
+    expect(detectPlatform({ userAgent: ua, screenWidth: 1024, maxTouchPoints: 5 })).toBe('tablet');
+  });
+});
+
+describe('defaultFacingForPlatform', () => {
+  it('teléfono abre la TRASERA por defecto', () => {
+    expect(defaultFacingForPlatform('phone')).toBe('environment');
+  });
+
+  it('PC y tablet abren la FRONTAL por defecto', () => {
+    expect(defaultFacingForPlatform('desktop')).toBe('user');
+    expect(defaultFacingForPlatform('tablet')).toBe('user');
+  });
+
+  it('la cadena respalda la cara por defecto con la contraria (tablet sin frontal)', () => {
+    // Comportamiento, no solo valor: por eso se comprueba aquí también.
+    expect(cameraConstraintChain({ facingMode: defaultFacingForPlatform('tablet') })).toEqual([
+      { facingMode: 'user' },
+      { facingMode: 'environment' },
+    ]);
+    expect(cameraConstraintChain({ facingMode: defaultFacingForPlatform('phone') })).toEqual([
+      { facingMode: 'environment' },
+      { facingMode: 'user' },
+    ]);
   });
 });
 
